@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "My React Extension",
+  "version": "1.0.0",
+  "description": "Chrome extension built with React and TypeScript",
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "options_page": "options.html",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"]
+    }
+  ],
+  "icons": {
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["storage"],
+  "host_permissions": ["https://nqlsmikyyesdkpoajrkq.supabase.co/*"]
+}

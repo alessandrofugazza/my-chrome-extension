@@ -1,37 +1,289 @@
-import { useEffect, useState } from 'react'
+import { FormEvent, useCallback, useEffect, useState } from 'react'
+import {
+  Alert,
+  Box,
+  Button,
+  CircularProgress,
+  CssBaseline,
+  IconButton,
+  List,
+  ListItem,
+  ListItemText,
+  Paper,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material'
+import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined'
+import AddIcon from '@mui/icons-material/Add'
 import { supabase } from '../supabase'
 
-type TestString = {
+type PageNote = {
   id: number
-  value: string
+  note: string
+  created_at: string
 }
 
 function App() {
-  const [strings, setStrings] = useState<TestString[]>([])
+  const [currentUrl, setCurrentUrl] = useState('')
+  const [pageId, setPageId] = useState<number | null>(null)
+  const [notes, setNotes] = useState<PageNote[]>([])
+  const [newNote, setNewNote] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    async function loadStrings() {
-      const { data, error } = await supabase.from('test_strings').select('id, value')
+  const loadNotes = useCallback(async (url: string) => {
+    setLoading(true)
+    setError(null)
 
-      if (error) {
-        console.error(error)
-        return
-      }
+    const { data: page, error: pageError } = await supabase.from('pages').select('id').eq('url', url).maybeSingle()
 
-      setStrings(data)
+    if (pageError) {
+      setError(pageError.message)
+      setLoading(false)
+      return
     }
 
-    loadStrings()
+    if (!page) {
+      setPageId(null)
+      setNotes([])
+      setLoading(false)
+      return
+    }
+
+    setPageId(page.id)
+
+    const { data, error: notesError } = await supabase
+      .from('page_notes')
+      .select('id, note, created_at')
+      .eq('page_id', page.id)
+      .order('created_at', { ascending: false })
+
+    if (notesError) {
+      setError(notesError.message)
+    } else {
+      setNotes(data ?? [])
+    }
+
+    setLoading(false)
   }, [])
 
-  return (
-    <div>
-      <h1>Supabase Test</h1>
+  useEffect(() => {
+    async function initialise() {
+      try {
+        if (!chrome?.tabs?.query) {
+          throw new Error('This page is not running as an installed Chrome extension popup.')
+        }
 
-      {strings.map((item) => (
-        <p key={item.id}>{item.value}</p>
-      ))}
-    </div>
+        const [tab] = await chrome.tabs.query({
+          active: true,
+          currentWindow: true,
+        })
+
+        const url = tab?.url ?? tab?.pendingUrl
+
+        if (!url) {
+          throw new Error(
+            'Chrome did not provide this tab’s URL. Reload the extension and open it from a normal webpage.',
+          )
+        }
+
+        if (!url.startsWith('http://') && !url.startsWith('https://')) {
+          throw new Error(`Notes are not supported on this page: ${url}`)
+        }
+
+        setCurrentUrl(url)
+        await loadNotes(url)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not read the current tab.')
+        setLoading(false)
+      }
+    }
+
+    void initialise()
+  }, [loadNotes])
+
+  async function getOrCreatePage(url: string): Promise<number | null> {
+    if (pageId !== null) {
+      return pageId
+    }
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser()
+
+    if (authError || !user) {
+      setError('You must sign in from the extension options page.')
+      return null
+    }
+
+    const { data, error: pageError } = await supabase
+      .from('pages')
+      .upsert(
+        {
+          url,
+          user_id: user.id,
+        },
+        {
+          onConflict: 'user_id,url',
+        },
+      )
+      .select('id')
+      .single()
+
+    if (pageError) {
+      setError(pageError.message)
+      return null
+    }
+
+    setPageId(data.id)
+    return data.id
+  }
+
+  async function addNote(event: FormEvent) {
+    event.preventDefault()
+
+    const trimmedNote = newNote.trim()
+
+    if (!trimmedNote || !currentUrl) {
+      return
+    }
+
+    setSaving(true)
+    setError(null)
+
+    const resolvedPageId = await getOrCreatePage(currentUrl)
+
+    if (resolvedPageId === null) {
+      setSaving(false)
+      return
+    }
+
+    const { data, error: insertError } = await supabase
+      .from('page_notes')
+      .insert({
+        page_id: resolvedPageId,
+        note: trimmedNote,
+      })
+      .select('id, note, created_at')
+      .single()
+
+    if (insertError) {
+      setError(insertError.message)
+    } else {
+      setNotes((currentNotes) => [data, ...currentNotes])
+      setNewNote('')
+    }
+
+    setSaving(false)
+  }
+
+  async function removeNote(noteId: number) {
+    setError(null)
+
+    // Remove immediately, but restore if Supabase rejects the deletion.
+    const previousNotes = notes
+    setNotes((currentNotes) => currentNotes.filter((item) => item.id !== noteId))
+
+    const { error: deleteError } = await supabase.from('page_notes').delete().eq('id', noteId)
+
+    if (deleteError) {
+      setNotes(previousNotes)
+      setError(deleteError.message)
+    }
+  }
+
+  return (
+    <>
+      <CssBaseline />
+
+      <Box sx={{ width: 380, maxHeight: 560, overflow: 'auto', p: 2 }}>
+        <Stack spacing={2}>
+          <Box>
+            <Typography variant="h5" sx={{ fontWeight: 700 }}>
+              Page notes
+            </Typography>
+
+            <Typography color="text.secondary" noWrap title={currentUrl} variant="body2">
+              {currentUrl || 'Reading the current page…'}
+            </Typography>
+          </Box>
+
+          {error && <Alert severity="error">{error}</Alert>}
+
+          <Box component="form" onSubmit={addNote}>
+            <Stack spacing={1}>
+              <TextField
+                autoFocus
+                disabled={!currentUrl || saving}
+                fullWidth
+                label="New note"
+                multiline
+                minRows={2}
+                onChange={(event) => setNewNote(event.target.value)}
+                placeholder="Write something about this page…"
+                value={newNote}
+              />
+
+              <Button
+                disabled={!newNote.trim() || !currentUrl || saving}
+                startIcon={saving ? <CircularProgress size={16} /> : <AddIcon />}
+                type="submit"
+                variant="contained"
+              >
+                Add note
+              </Button>
+            </Stack>
+          </Box>
+
+          {loading ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
+              <CircularProgress />
+            </Box>
+          ) : notes.length === 0 ? (
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Typography color="text.secondary" align="center">
+                No notes for this page.
+              </Typography>
+            </Paper>
+          ) : (
+            <List disablePadding>
+              {notes.map((item) => (
+                <ListItem
+                  divider
+                  key={item.id}
+                  secondaryAction={
+                    <IconButton
+                      aria-label="Delete note"
+                      color="error"
+                      edge="end"
+                      onClick={() => void removeNote(item.id)}
+                    >
+                      <DeleteOutlinedIcon />
+                    </IconButton>
+                  }
+                >
+                  <ListItemText
+                    primary={item.note}
+                    secondary={new Date(item.created_at).toLocaleString()}
+                    slotProps={{
+                      primary: {
+                        sx: {
+                          overflowWrap: 'anywhere',
+                          whiteSpace: 'pre-wrap',
+                        },
+                      },
+                    }}
+                  />
+                </ListItem>
+              ))}
+            </List>
+          )}
+        </Stack>
+      </Box>
+    </>
   )
 }
 

@@ -19,6 +19,6 @@
   "icons": {
     "128": "icons/icon128.png"
   },
-  "permissions": ["storage"],
+  "permissions": ["storage", "activeTab"],
   "host_permissions": ["https://nqlsmikyyesdkpoajrkq.supabase.co/*"]
 }

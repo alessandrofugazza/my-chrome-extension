@@ -3,8 +3,10 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   CircularProgress,
   CssBaseline,
+  FormControlLabel,
   IconButton,
   List,
   ListItem,
@@ -27,6 +29,8 @@ type PageNote = {
 function App() {
   const [currentUrl, setCurrentUrl] = useState('')
   const [pageId, setPageId] = useState<number | null>(null)
+  const [isRead, setIsRead] = useState(false)
+  const [updatingRead, setUpdatingRead] = useState(false)
   const [notes, setNotes] = useState<PageNote[]>([])
   const [newNote, setNewNote] = useState('')
   const [loading, setLoading] = useState(true)
@@ -37,7 +41,11 @@ function App() {
     setLoading(true)
     setError(null)
 
-    const { data: page, error: pageError } = await supabase.from('pages').select('id').eq('url', url).maybeSingle()
+    const { data: page, error: pageError } = await supabase
+      .from('pages')
+      .select('id, is_read')
+      .eq('url', url)
+      .maybeSingle()
 
     if (pageError) {
       setError(pageError.message)
@@ -47,12 +55,14 @@ function App() {
 
     if (!page) {
       setPageId(null)
+      setIsRead(false)
       setNotes([])
       setLoading(false)
       return
     }
 
     setPageId(page.id)
+    setIsRead(page.is_read ?? false)
 
     const { data, error: notesError } = await supabase
       .from('page_notes')
@@ -142,6 +152,33 @@ function App() {
     return data.id
   }
 
+  async function toggleRead() {
+    if (!currentUrl || updatingRead) {
+      return
+    }
+
+    setUpdatingRead(true)
+    setError(null)
+
+    const nextIsRead = !isRead
+    const resolvedPageId = await getOrCreatePage(currentUrl)
+
+    if (resolvedPageId === null) {
+      setUpdatingRead(false)
+      return
+    }
+
+    const { error: updateError } = await supabase.from('pages').update({ is_read: nextIsRead }).eq('id', resolvedPageId)
+
+    if (updateError) {
+      setError(updateError.message)
+    } else {
+      setIsRead(nextIsRead)
+    }
+
+    setUpdatingRead(false)
+  }
+
   async function addNote(event: FormEvent) {
     event.preventDefault()
 
@@ -210,6 +247,17 @@ function App() {
               {currentUrl || 'Reading the current page…'}
             </Typography>
           </Box>
+
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={isRead}
+                disabled={!currentUrl || loading || updatingRead}
+                onChange={() => void toggleRead()}
+              />
+            }
+            label="Mark this page as read"
+          />
 
           {error && <Alert severity="error">{error}</Alert>}
 

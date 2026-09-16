@@ -212,6 +212,7 @@ function App() {
     } else {
       setNotes((currentNotes) => [data, ...currentNotes])
       setNewNote('')
+      void chrome.runtime.sendMessage({ type: 'refresh-badge' })
     }
 
     setSaving(false)
@@ -229,6 +230,8 @@ function App() {
     if (deleteError) {
       setNotes(previousNotes)
       setError(deleteError.message)
+    } else {
+      void chrome.runtime.sendMessage({ type: 'refresh-badge' })
     }
   }
 

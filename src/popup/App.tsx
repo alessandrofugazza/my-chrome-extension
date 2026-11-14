@@ -19,6 +19,8 @@ import {
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined'
 import AddIcon from '@mui/icons-material/Add'
 import { supabase } from '../supabase'
+import type { ReadingLocation } from '../reading-location'
+import { sendReadingMessage } from '../send-reading-message'
 
 type PageNote = {
   id: number
@@ -26,12 +28,19 @@ type PageNote = {
   created_at: string
 }
 
+type SavedReadingLocation = ReadingLocation & {
+  id: string
+  created_at: string
+}
+
 function App() {
   const [currentUrl, setCurrentUrl] = useState('')
+  const [tabId, setTabId] = useState<number | null>(null)
   const [pageId, setPageId] = useState<number | null>(null)
   const [isRead, setIsRead] = useState(false)
   const [updatingRead, setUpdatingRead] = useState(false)
   const [notes, setNotes] = useState<PageNote[]>([])
+  const [locations, setLocations] = useState<SavedReadingLocation[]>([])
   const [newNote, setNewNote] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -41,11 +50,25 @@ function App() {
     setLoading(true)
     setError(null)
 
-    const { data: page, error: pageError } = await supabase
+    const [pageResult, locationsResult] = await Promise.all([
+      supabase
       .from('pages')
       .select('id, is_read')
       .eq('url', url)
-      .maybeSingle()
+      .maybeSingle(),
+      supabase
+        .from('reading_locations')
+        .select('id, quote, prefix, suffix, created_at')
+        .eq('url', url)
+        .order('created_at', { ascending: false }),
+    ])
+    const { data: page, error: pageError } = pageResult
+
+    if (locationsResult.error) {
+      setError(`Could not load reading locations: ${locationsResult.error.message}`)
+    } else {
+      setLocations(locationsResult.data ?? [])
+    }
 
     if (pageError) {
       setError(pageError.message)
@@ -104,6 +127,7 @@ function App() {
         }
 
         setCurrentUrl(url)
+        setTabId(tab?.id ?? null)
         await loadNotes(url)
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not read the current tab.')
@@ -235,6 +259,34 @@ function App() {
     }
   }
 
+  async function goToLocation(location: SavedReadingLocation) {
+    setError(null)
+    try {
+      if (tabId === null) throw new Error('Could not find the original tab.')
+      const tab = await chrome.tabs.get(tabId)
+      if (tab.url !== currentUrl) throw new Error('The tab has navigated to a different page. Reopen the popup.')
+      const response = await sendReadingMessage(
+        tabId,
+        currentUrl,
+        { type: 'go-to-reading-location', location },
+      )
+      if (!response?.ok) throw new Error(response?.error ?? 'Could not find the saved text.')
+      window.close()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not go to the saved text.')
+    }
+  }
+
+  async function removeLocation(id: string) {
+    setError(null)
+    const { error: deleteError } = await supabase.from('reading_locations').delete().eq('id', id)
+    if (deleteError) {
+      setError(deleteError.message)
+    } else {
+      setLocations((current) => current.filter((item) => item.id !== id))
+    }
+  }
+
   return (
     <>
       <CssBaseline />
@@ -263,6 +315,45 @@ function App() {
           />
 
           {error && <Alert severity="error">{error}</Alert>}
+
+          <Box>
+            <Typography variant="h6">Reading locations</Typography>
+            {!loading && locations.length === 0 && (
+              <Typography color="text.secondary" variant="body2">
+                Select text on the page and right-click to save a location.
+              </Typography>
+            )}
+            <List disablePadding>
+              {locations.map((location) => (
+                <ListItem
+                  divider
+                  key={location.id}
+                  secondaryAction={
+                    <IconButton
+                      aria-label="Delete reading location"
+                      color="error"
+                      edge="end"
+                      onClick={() => void removeLocation(location.id)}
+                    >
+                      <DeleteOutlinedIcon />
+                    </IconButton>
+                  }
+                >
+                  <Box sx={{ minWidth: 0, width: '100%' }}>
+                    <Typography
+                      variant="body2"
+                      sx={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}
+                    >
+                      {location.quote.length > 200 ? `${location.quote.slice(0, 200)}…` : location.quote}
+                    </Typography>
+                    <Button size="small" onClick={() => void goToLocation(location)}>
+                      Go to text
+                    </Button>
+                  </Box>
+                </ListItem>
+              ))}
+            </List>
+          </Box>
 
           <Box component="form" onSubmit={addNote}>
             <Stack spacing={1}>

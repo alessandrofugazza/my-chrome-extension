@@ -1,4 +1,61 @@
 import { supabase } from './supabase'
+import { sendReadingMessage } from './send-reading-message'
+
+const READING_LOCATION_MENU = 'save-reading-location'
+
+async function notifyReadingLocation(message: string) {
+  await chrome.notifications.create({
+    type: 'basic',
+    iconUrl: 'icons/icon.png',
+    title: 'Reading location',
+    message,
+  })
+}
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== READING_LOCATION_MENU) return
+
+  void (async () => {
+    try {
+      if (tab?.id === undefined || !tab.url || !/^https?:\/\//i.test(tab.url)) {
+        throw new Error('Reading locations are only available on normal web pages.')
+      }
+      if (info.frameId && info.frameId !== 0) {
+        throw new Error('Select text in the main page, not in an embedded frame.')
+      }
+
+      const response = await sendReadingMessage(
+        tab.id,
+        tab.url,
+        { type: 'capture-reading-location' },
+      )
+      if (response?.error || !response?.location) {
+        throw new Error(response?.error ?? 'Could not capture the selected text.')
+      }
+      const currentTab = await chrome.tabs.get(tab.id)
+      if (currentTab.url !== tab.url) throw new Error('The page changed before the selection could be saved.')
+      const { data: { user }, error: authError } = await supabase.auth.getUser()
+      if (authError) throw new Error(`Could not check your sign-in: ${authError.message}`)
+      if (!user) throw new Error('Sign in from the extension options page before saving.')
+
+      const { error } = await supabase.from('reading_locations').insert({
+        user_id: user.id,
+        url: tab.url,
+        ...response.location,
+      })
+      if (error) throw new Error(error.message)
+      await notifyReadingLocation('Saved. Open the extension popup to return to this text.')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not save the reading location.'
+      console.error('Failed to save reading location:', error)
+      try {
+        await notifyReadingLocation(message)
+      } catch (notificationError) {
+        console.error('Failed to show reading location notification:', notificationError)
+      }
+    }
+  })()
+})
 
 async function updateBadgeForTab(tabId: number, url: string | undefined) {
   if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) {
@@ -32,7 +89,11 @@ async function updateBadgeForTab(tabId: number, url: string | undefined) {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  console.log('Extension installed')
+  chrome.contextMenus.create({
+    id: READING_LOCATION_MENU,
+    title: 'Save reading location',
+    contexts: ['selection'],
+  })
 })
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {

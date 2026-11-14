@@ -14,6 +14,7 @@ module.exports = {
     options: './src/options/index.tsx',
     background: './src/background.ts',
     content: './src/content.ts',
+    'reading-content': './src/reading-content.ts',
   },
 
   output: {

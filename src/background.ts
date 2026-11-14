@@ -38,13 +38,16 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       if (authError) throw new Error(`Could not check your sign-in: ${authError.message}`)
       if (!user) throw new Error('Sign in from the extension options page before saving.')
 
-      const { error } = await supabase.from('reading_locations').insert({
-        user_id: user.id,
-        url: tab.url,
-        ...response.location,
-      })
+      const { error } = await supabase.from('reading_locations').upsert(
+        {
+          user_id: user.id,
+          url: tab.url,
+          ...response.location,
+        },
+        { onConflict: 'user_id,url' },
+      )
       if (error) throw new Error(error.message)
-      await notifyReadingLocation('Saved. Open the extension popup to return to this text.')
+      await notifyReadingLocation('Reading location saved or replaced. Open the popup to return to this text.')
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save the reading location.'
       console.error('Failed to save reading location:', error)

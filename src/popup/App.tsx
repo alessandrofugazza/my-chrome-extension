@@ -30,7 +30,6 @@ type PageNote = {
 
 type SavedReadingLocation = ReadingLocation & {
   id: string
-  created_at: string
 }
 
 function App() {
@@ -40,7 +39,7 @@ function App() {
   const [isRead, setIsRead] = useState(false)
   const [updatingRead, setUpdatingRead] = useState(false)
   const [notes, setNotes] = useState<PageNote[]>([])
-  const [locations, setLocations] = useState<SavedReadingLocation[]>([])
+  const [location, setLocation] = useState<SavedReadingLocation | null>(null)
   const [newNote, setNewNote] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -58,16 +57,16 @@ function App() {
       .maybeSingle(),
       supabase
         .from('reading_locations')
-        .select('id, quote, prefix, suffix, created_at')
+        .select('id, quote, prefix, suffix')
         .eq('url', url)
-        .order('created_at', { ascending: false }),
+        .maybeSingle(),
     ])
     const { data: page, error: pageError } = pageResult
 
     if (locationsResult.error) {
       setError(`Could not load reading locations: ${locationsResult.error.message}`)
     } else {
-      setLocations(locationsResult.data ?? [])
+      setLocation(locationsResult.data)
     }
 
     if (pageError) {
@@ -283,7 +282,7 @@ function App() {
     if (deleteError) {
       setError(deleteError.message)
     } else {
-      setLocations((current) => current.filter((item) => item.id !== id))
+      setLocation((current) => current?.id === id ? null : current)
     }
   }
 
@@ -317,17 +316,16 @@ function App() {
           {error && <Alert severity="error">{error}</Alert>}
 
           <Box>
-            <Typography variant="h6">Reading locations</Typography>
-            {!loading && locations.length === 0 && (
+            <Typography variant="h6">Reading location</Typography>
+            {!loading && !location && (
               <Typography color="text.secondary" variant="body2">
                 Select text on the page and right-click to save a location.
               </Typography>
             )}
             <List disablePadding>
-              {locations.map((location) => (
+              {location && (
                 <ListItem
                   divider
-                  key={location.id}
                   secondaryAction={
                     <IconButton
                       aria-label="Delete reading location"
@@ -351,7 +349,7 @@ function App() {
                     </Button>
                   </Box>
                 </ListItem>
-              ))}
+              )}
             </List>
           </Box>
 

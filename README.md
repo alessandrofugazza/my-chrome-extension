@@ -1,5 +1,36 @@
 # my-chrome-extension
 
+## Page notes
+
+Use the popup to add, edit, or delete notes and to mark the current page as
+read or unread. The options page can also delete individual notes or all notes
+for a page. Chrome notifications and in-page messages report the outcome.
+
+Editing uses the existing `page_notes` table. No schema change is needed if
+authenticated users already have update permission and a row-level security
+policy allowing them to update their own notes. Otherwise, an administrator
+can run the following in the Supabase SQL editor:
+
+```sql
+grant update on public.page_notes to authenticated;
+
+drop policy if exists "Users can update their own page notes" on public.page_notes;
+create policy "Users can update their own page notes"
+  on public.page_notes for update to authenticated
+  using (exists (
+    select 1 from public.pages
+    where pages.id = page_notes.page_id and pages.user_id = (select auth.uid())
+  ))
+  with check (exists (
+    select 1 from public.pages
+    where pages.id = page_notes.page_id and pages.user_id = (select auth.uid())
+  ));
+```
+
+This assumes the existing `pages.user_id` identifies the owner and that row
+level security is enabled. Existing `SELECT` policies must also allow users to
+see their own pages and notes.
+
 ## Reading locations
 
 Sign in on the extension's options page. On a normal web page, select text in

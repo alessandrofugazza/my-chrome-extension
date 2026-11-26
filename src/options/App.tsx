@@ -33,6 +33,7 @@ import DeleteSweepIcon from '@mui/icons-material/DeleteSweep'
 import NoteAltIcon from '@mui/icons-material/NoteAlt'
 import { supabase } from '../supabase'
 import { login, logout } from '../auth'
+import { notifyOperation } from '../operation-notification'
 
 type PageNote = {
   id: number
@@ -56,7 +57,20 @@ export default function App() {
   const [pageNotes, setPageNotes] = useState<PageWithNotes[]>([])
   const [loadingNotes, setLoadingNotes] = useState(false)
   const [notesError, setNotesError] = useState<string | null>(null)
+  const [notesSuccess, setNotesSuccess] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+
+  function reportNoteSuccess(message: string) {
+    setNotesSuccess(message)
+    void notifyOperation(message)
+  }
+
+  function reportNoteFailure(action: string, error: unknown) {
+    const detail = error instanceof Error ? error.message : 'Unexpected error.'
+    const message = `${action}: ${detail}`
+    setNotesError(message)
+    void notifyOperation(message)
+  }
 
   const fetchAllNotes = useCallback(async () => {
     setLoadingNotes(true)
@@ -171,25 +185,21 @@ export default function App() {
 
   async function handleDeleteNote(pageId: number, noteId: number) {
     setNotesError(null)
-    const previousPageNotes = pageNotes
+    setNotesSuccess(null)
 
-    setPageNotes((prev) =>
-      prev
-        .map((page) => {
-          if (page.id !== pageId) return page
-          return {
-            ...page,
-            notes: page.notes.filter((n) => n.id !== noteId),
-          }
-        })
-        .filter((page) => page.notes.length > 0),
-    )
-
-    const { error } = await supabase.from('page_notes').delete().eq('id', noteId)
-
-    if (error) {
-      setPageNotes(previousPageNotes)
-      setNotesError(error.message)
+    try {
+      const { error } = await supabase.from('page_notes').delete().eq('id', noteId).select('id').single()
+      if (error) throw new Error(error.message)
+      setPageNotes((prev) =>
+        prev
+          .map((page) => page.id === pageId
+            ? { ...page, notes: page.notes.filter((n) => n.id !== noteId) }
+            : page)
+          .filter((page) => page.notes.length > 0),
+      )
+      reportNoteSuccess('Note deleted.')
+    } catch (error) {
+      reportNoteFailure('Could not delete note', error)
     }
   }
 
@@ -209,20 +219,24 @@ export default function App() {
     }
 
     setNotesError(null)
-    const previousPageNotes = pageNotes
+    setNotesSuccess(null)
+    let notesDeleted = false
+    try {
+      const { data, error } = await supabase
+        .from('page_notes')
+        .delete()
+        .eq('page_id', pageId)
+        .select('id')
+      if (error) throw new Error(error.message)
+      if (!data.length) throw new Error('No notes were deleted.')
+      notesDeleted = true
+      setPageNotes((prev) => prev.filter((page) => page.id !== pageId))
 
-    setPageNotes((prev) => prev.filter((page) => page.id !== pageId))
-
-    const { error } = await supabase
-      .from('page_notes')
-      .delete()
-      .eq('page_id', pageId)
-
-    if (error) {
-      setPageNotes(previousPageNotes)
-      setNotesError(error.message)
-    } else {
-      await supabase.from('pages').delete().eq('id', pageId)
+      const { error: pageError } = await supabase.from('pages').delete().eq('id', pageId).select('id').single()
+      if (pageError) throw new Error(pageError.message)
+      reportNoteSuccess('All notes for the page deleted.')
+    } catch (error) {
+      reportNoteFailure(notesDeleted ? 'Notes deleted, but could not delete the page' : 'Could not delete notes', error)
     }
   }
 
@@ -352,6 +366,7 @@ export default function App() {
           </Paper>
 
           {notesError && <Alert severity="error">{notesError}</Alert>}
+          {notesSuccess && <Alert severity="success">{notesSuccess}</Alert>}
 
           {/* Notes Header & Filter */}
           <Box>

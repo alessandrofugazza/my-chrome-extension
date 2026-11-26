@@ -18,9 +18,11 @@ import {
 } from '@mui/material'
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined'
 import AddIcon from '@mui/icons-material/Add'
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined'
 import { supabase } from '../supabase'
 import type { ReadingLocation } from '../reading-location'
 import { sendReadingMessage } from '../send-reading-message'
+import { notifyOperation } from '../operation-notification'
 
 type PageNote = {
   id: number
@@ -41,9 +43,25 @@ function App() {
   const [notes, setNotes] = useState<PageNote[]>([])
   const [location, setLocation] = useState<SavedReadingLocation | null>(null)
   const [newNote, setNewNote] = useState('')
+  const [editingNoteId, setEditingNoteId] = useState<number | null>(null)
+  const [editedNote, setEditedNote] = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [success, setSuccess] = useState<string | null>(null)
+
+  function reportSuccess(message: string) {
+    setSuccess(message)
+    void notifyOperation(message)
+  }
+
+  function reportFailure(action: string, error: unknown) {
+    const detail = error instanceof Error ? error.message : 'Unexpected error.'
+    const message = `${action}: ${detail}`
+    setError(message)
+    void notifyOperation(message)
+  }
 
   const loadNotes = useCallback(async (url: string) => {
     setLoading(true)
@@ -137,7 +155,7 @@ function App() {
     void initialise()
   }, [loadNotes])
 
-  async function getOrCreatePage(url: string): Promise<number | null> {
+  async function getOrCreatePage(url: string): Promise<number> {
     if (pageId !== null) {
       return pageId
     }
@@ -147,10 +165,8 @@ function App() {
       error: authError,
     } = await supabase.auth.getUser()
 
-    if (authError || !user) {
-      setError('You must sign in from the extension options page.')
-      return null
-    }
+    if (authError) throw new Error(authError.message)
+    if (!user) throw new Error('You must sign in from the extension options page.')
 
     const { data, error: pageError } = await supabase
       .from('pages')
@@ -166,10 +182,7 @@ function App() {
       .select('id')
       .single()
 
-    if (pageError) {
-      setError(pageError.message)
-      return null
-    }
+    if (pageError) throw new Error(pageError.message)
 
     setPageId(data.id)
     return data.id
@@ -182,24 +195,21 @@ function App() {
 
     setUpdatingRead(true)
     setError(null)
+    setSuccess(null)
 
     const nextIsRead = !isRead
-    const resolvedPageId = await getOrCreatePage(currentUrl)
-
-    if (resolvedPageId === null) {
-      setUpdatingRead(false)
-      return
-    }
-
-    const { error: updateError } = await supabase.from('pages').update({ is_read: nextIsRead }).eq('id', resolvedPageId)
-
-    if (updateError) {
-      setError(updateError.message)
-    } else {
+    try {
+      const resolvedPageId = await getOrCreatePage(currentUrl)
+      const { error: updateError } = await supabase.from('pages')
+        .update({ is_read: nextIsRead }).eq('id', resolvedPageId).select('id').single()
+      if (updateError) throw new Error(updateError.message)
       setIsRead(nextIsRead)
+      reportSuccess(nextIsRead ? 'Page marked as read.' : 'Page marked as unread.')
+    } catch (err) {
+      reportFailure(nextIsRead ? 'Could not mark page as read' : 'Could not mark page as unread', err)
+    } finally {
+      setUpdatingRead(false)
     }
-
-    setUpdatingRead(false)
   }
 
   async function addNote(event: FormEvent) {
@@ -213,48 +223,66 @@ function App() {
 
     setSaving(true)
     setError(null)
+    setSuccess(null)
 
-    const resolvedPageId = await getOrCreatePage(currentUrl)
+    try {
+      const resolvedPageId = await getOrCreatePage(currentUrl)
+      const { data, error: insertError } = await supabase
+        .from('page_notes')
+        .insert({
+          page_id: resolvedPageId,
+          note: trimmedNote,
+        })
+        .select('id, note, created_at')
+        .single()
 
-    if (resolvedPageId === null) {
-      setSaving(false)
-      return
-    }
-
-    const { data, error: insertError } = await supabase
-      .from('page_notes')
-      .insert({
-        page_id: resolvedPageId,
-        note: trimmedNote,
-      })
-      .select('id, note, created_at')
-      .single()
-
-    if (insertError) {
-      setError(insertError.message)
-    } else {
+      if (insertError) throw new Error(insertError.message)
       setNotes((currentNotes) => [data, ...currentNotes])
       setNewNote('')
-      void chrome.runtime.sendMessage({ type: 'refresh-badge' })
+      reportSuccess('Note added.')
+      void chrome.runtime.sendMessage({ type: 'refresh-badge' }).catch((err) => console.error('Failed to refresh badge:', err))
+    } catch (err) {
+      reportFailure('Could not add note', err)
+    } finally {
+      setSaving(false)
     }
+  }
 
-    setSaving(false)
+  async function saveEdit(event: FormEvent) {
+    event.preventDefault()
+    const text = editedNote.trim()
+    if (editingNoteId === null || !text || savingEdit) return
+
+    setSavingEdit(true)
+    setError(null)
+    setSuccess(null)
+    try {
+      const { data, error: updateError } = await supabase.from('page_notes')
+        .update({ note: text }).eq('id', editingNoteId).select('id, note, created_at').single()
+      if (updateError) throw new Error(updateError.message)
+      setNotes((currentNotes) => currentNotes.map((note) => note.id === editingNoteId ? data : note))
+      setEditingNoteId(null)
+      reportSuccess('Note updated.')
+    } catch (err) {
+      reportFailure('Could not update note', err)
+    } finally {
+      setSavingEdit(false)
+    }
   }
 
   async function removeNote(noteId: number) {
     setError(null)
+    setSuccess(null)
 
-    // Remove immediately, but restore if Supabase rejects the deletion.
-    const previousNotes = notes
-    setNotes((currentNotes) => currentNotes.filter((item) => item.id !== noteId))
-
-    const { error: deleteError } = await supabase.from('page_notes').delete().eq('id', noteId)
-
-    if (deleteError) {
-      setNotes(previousNotes)
-      setError(deleteError.message)
-    } else {
-      void chrome.runtime.sendMessage({ type: 'refresh-badge' })
+    try {
+      const { error: deleteError } = await supabase.from('page_notes').delete().eq('id', noteId).select('id').single()
+      if (deleteError) throw new Error(deleteError.message)
+      setNotes((currentNotes) => currentNotes.filter((item) => item.id !== noteId))
+      if (editingNoteId === noteId) setEditingNoteId(null)
+      reportSuccess('Note deleted.')
+      void chrome.runtime.sendMessage({ type: 'refresh-badge' }).catch((err) => console.error('Failed to refresh badge:', err))
+    } catch (err) {
+      reportFailure('Could not delete note', err)
     }
   }
 
@@ -314,6 +342,7 @@ function App() {
           />
 
           {error && <Alert severity="error">{error}</Alert>}
+          {success && <Alert severity="success">{success}</Alert>}
 
           <Box>
             <Typography variant="h6">Reading location</Typography>
@@ -395,17 +424,44 @@ function App() {
                   divider
                   key={item.id}
                   secondaryAction={
-                    <IconButton
-                      aria-label="Delete note"
-                      color="error"
-                      edge="end"
-                      onClick={() => void removeNote(item.id)}
-                    >
-                      <DeleteOutlinedIcon />
-                    </IconButton>
+                    <Stack direction="row">
+                      <IconButton
+                        aria-label="Edit note"
+                        disabled={savingEdit}
+                        onClick={() => {
+                          setEditingNoteId(item.id)
+                          setEditedNote(item.note)
+                        }}
+                      >
+                        <EditOutlinedIcon />
+                      </IconButton>
+                      <IconButton
+                        aria-label="Delete note"
+                        color="error"
+                        edge="end"
+                        disabled={savingEdit}
+                        onClick={() => void removeNote(item.id)}
+                      >
+                        <DeleteOutlinedIcon />
+                      </IconButton>
+                    </Stack>
                   }
                 >
-                  <ListItemText
+                  {editingNoteId === item.id ? (
+                    <Box component="form" onSubmit={saveEdit} sx={{ width: '100%' }}>
+                      <TextField
+                        aria-label="Edit note"
+                        label="Edit note"
+                        multiline
+                        fullWidth
+                        value={editedNote}
+                        disabled={savingEdit}
+                        onChange={(event) => setEditedNote(event.target.value)}
+                      />
+                      <Button type="submit" disabled={!editedNote.trim() || savingEdit}>Save</Button>
+                      <Button disabled={savingEdit} onClick={() => setEditingNoteId(null)}>Cancel</Button>
+                    </Box>
+                  ) : <ListItemText
                     primary={item.note}
                     secondary={new Date(item.created_at).toLocaleString()}
                     slotProps={{
@@ -416,7 +472,7 @@ function App() {
                         },
                       },
                     }}
-                  />
+                  />}
                 </ListItem>
               ))}
             </List>

@@ -69,6 +69,10 @@ module.exports = {
           to: 'manifest.json',
         },
         {
+          from: './public/reading-highlight.css',
+          to: 'reading-highlight.css',
+        },
+        {
           from: './public/icons',
           to: 'icons',
           noErrorOnMissing: true,

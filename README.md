@@ -67,7 +67,8 @@ the page or an embedded frame and choose **Save reading location** from the righ
 Open the extension popup on the same URL to return to or delete the saved
 location. Each user has one location per exact URL; saving again replaces it.
 Locations sync through Supabase and are private to the signed-in user. Chrome
-notifications report whether saving succeeded.
+notifications report whether saving succeeded. **Go to text** highlights the
+saved passage until the page reloads.
 
 The URL must match exactly, including its query and fragment. Selections in
 inputs, editable fields, shadow roots, and Chrome's internal pages are not

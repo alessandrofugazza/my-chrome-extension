@@ -74,10 +74,14 @@ function goToReadingLocation(location: ReadingLocation): void {
   const range = document.createRange()
   range.setStart(startNode, startOffset)
   range.setEnd(endNode, endOffset)
+  if (typeof Highlight === 'undefined' || typeof CSS === 'undefined' || !CSS.highlights) {
+    throw new Error('This browser does not support persistent text highlights.')
+  }
   const selection = window.getSelection()
   if (!selection) throw new Error('Could not select the saved text on this page.')
   selection.removeAllRanges()
   selection.addRange(range)
+  CSS.highlights.set('my-extension-reading-location', new Highlight(range))
 
   const element = startNode.parentElement
   if (!element) throw new Error('Could not scroll to the saved text.')

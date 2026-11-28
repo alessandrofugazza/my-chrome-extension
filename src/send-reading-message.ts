@@ -29,6 +29,10 @@ export async function sendReadingMessage(
   if (tab.url !== url) throw new Error('The tab has navigated to a different page. Try again on the current page.')
 
   try {
+    await chrome.scripting.insertCSS({
+      target: { tabId, frameIds: [frameId] },
+      files: ['reading-highlight.css'],
+    })
     await chrome.scripting.executeScript({
       target: { tabId, frameIds: [frameId] },
       files: ['reading-content.js'],

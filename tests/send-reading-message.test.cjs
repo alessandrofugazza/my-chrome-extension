@@ -34,6 +34,7 @@ test('uses the existing listener without injecting again', async () => {
 test('injects and retries when the page has no listener', async () => {
   let sends = 0
   let injection
+  let stylesheet
   const send = loadHelper({
     tabs: {
       sendMessage: async () => {
@@ -42,7 +43,10 @@ test('injects and retries when the page has no listener', async () => {
       },
       get: async () => ({ url: 'https://example.com/' }),
     },
-    scripting: { executeScript: async (details) => { injection = details } },
+    scripting: {
+      insertCSS: async (details) => { stylesheet = details },
+      executeScript: async (details) => { injection = details },
+    },
   })
   const response = await send(1, 'https://example.com/', { type: 'capture-reading-location' })
   assert.equal(response.location.quote, 'selected')
@@ -50,6 +54,8 @@ test('injects and retries when the page has no listener', async () => {
   assert.equal(injection.target.tabId, 1)
   assert.equal(injection.target.frameIds[0], 0)
   assert.equal(injection.files[0], 'reading-content.js')
+  assert.equal(stylesheet.target.frameIds[0], 0)
+  assert.equal(stylesheet.files[0], 'reading-highlight.css')
 })
 
 test('does not inject after navigation or retry unrelated errors', async () => {
@@ -75,7 +81,10 @@ test('reports when Chrome blocks injection', async () => {
       sendMessage: async () => { sends++; throw new Error('Receiving end does not exist.') },
       get: async () => ({ url: 'https://example.com/' }),
     },
-    scripting: { executeScript: async () => { throw new Error('Cannot access this page') } },
+    scripting: {
+      insertCSS: async () => {},
+      executeScript: async () => { throw new Error('Cannot access this page') },
+    },
   })
   await assert.rejects(
     send(1, 'https://example.com/', { type: 'capture-reading-location' }),
@@ -87,6 +96,7 @@ test('reports when Chrome blocks injection', async () => {
 test('captures and injects in the selected frame rather than the main page', async () => {
   const sentFrames = []
   let injection
+  let stylesheet
   const send = loadHelper({
     tabs: {
       sendMessage: async (_tabId, _message, options) => {
@@ -96,11 +106,31 @@ test('captures and injects in the selected frame rather than the main page', asy
       },
       get: async () => ({ url: 'https://example.com/' }),
     },
-    scripting: { executeScript: async (details) => { injection = details } },
+    scripting: {
+      insertCSS: async (details) => { stylesheet = details },
+      executeScript: async (details) => { injection = details },
+    },
   })
   await send(1, 'https://example.com/', { type: 'capture-reading-location' }, 7)
   assert.deepEqual(sentFrames, [7, 7])
   assert.equal(injection.target.frameIds[0], 7)
+  assert.equal(stylesheet.target.frameIds[0], 7)
+})
+
+test('reports stylesheet injection errors without running the script', async () => {
+  let scripts = 0
+  const send = loadHelper({
+    tabs: {
+      sendMessage: async () => { throw new Error('Receiving end does not exist') },
+      get: async () => ({ url: 'https://example.com/' }),
+    },
+    scripting: {
+      insertCSS: async () => { throw new Error('Styles blocked') },
+      executeScript: async () => { scripts++ },
+    },
+  })
+  await assert.rejects(send(1, 'https://example.com/', { type: 'capture-reading-location' }), /Styles blocked/)
+  assert.equal(scripts, 0)
 })
 
 test('restores a saved frame location after frame IDs change', async () => {

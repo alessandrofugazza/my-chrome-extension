@@ -1,7 +1,17 @@
 import { supabase } from './supabase'
 import { sendReadingMessage } from './send-reading-message'
+import { notifyOperation } from './operation-notification'
+import { formatCompletionDate } from './completion-date'
 
 const READING_LOCATION_MENU = 'save-reading-location'
+const badgeRequests = new Map<number, object>()
+const readNotifications = new Map<number, object>()
+
+function startBadgeRequest(tabId: number) {
+  const request = {}
+  badgeRequests.set(tabId, request)
+  return request
+}
 
 async function notifyReadingLocation(message: string) {
   await chrome.notifications.create({
@@ -60,42 +70,80 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   })()
 })
 
+function isMissingTabError(error: unknown) {
+  return error instanceof Error && /^No tab with id: \d+\.?$/.test(error.message)
+}
+
 function logBadgeError(error: unknown) {
-  if (error instanceof Error && /^No tab with id: \d+\.?$/.test(error.message)) {
+  if (isMissingTabError(error)) {
     console.warn('Could not update badge because the tab no longer exists:', error)
   } else {
     console.error('Failed to update badge:', error)
   }
 }
 
-async function updateBadgeForTab(tabId: number, url: string | undefined) {
+async function updateBadgeForTab(tabId: number, url: string | undefined, request: object) {
   try {
+    if (badgeRequests.get(tabId) !== request) return
     if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) {
       await chrome.action.setBadgeText({ tabId, text: '' })
       return
     }
 
-    const { data: page } = await supabase.from('pages').select('id').eq('url', url).maybeSingle()
+    const { data: page, error: pageError } = await supabase.from('pages').select('id, is_read').eq('url', url).maybeSingle()
+    if (pageError) throw pageError
+    if (badgeRequests.get(tabId) !== request) return
 
     if (!page) {
       await chrome.action.setBadgeText({ tabId, text: '' })
       return
     }
 
-    const { count } = await supabase
-      .from('page_notes')
-      .select('id', { count: 'exact', head: true })
-      .eq('page_id', page.id)
+    let text = 'DONE'
+    if (!page.is_read) {
+      const { count, error: notesError } = await supabase
+        .from('page_notes')
+        .select('id', { count: 'exact', head: true })
+        .eq('page_id', page.id)
+      if (notesError) throw notesError
+      if (badgeRequests.get(tabId) !== request) return
+      text = count ? 'NOTE' : ''
+    }
 
-    if (!count) {
+    if (!text) {
       await chrome.action.setBadgeText({ tabId, text: '' })
       return
     }
 
     await chrome.action.setBadgeBackgroundColor({ tabId, color: '#FFA500' })
-    await chrome.action.setBadgeText({ tabId, text: 'NOTE' })
+    if (badgeRequests.get(tabId) !== request) return
+    await chrome.action.setBadgeText({ tabId, text })
   } catch (err) {
     logBadgeError(err)
+  }
+}
+
+async function notifyIfPageIsRead(tabId: number, url: string, request: object) {
+  try {
+    const { data: page, error } = await supabase
+      .from('pages').select('is_read, completed_at').eq('url', url).maybeSingle()
+    if (error) throw error
+    if (!page?.is_read || readNotifications.get(tabId) !== request) return
+
+    const tab = await chrome.tabs.get(tabId)
+    if ((tab.url ?? tab.pendingUrl) !== url || readNotifications.get(tabId) !== request) return
+    const completion = page.completed_at
+      ? `Completed: ${formatCompletionDate(page.completed_at)}.`
+      : 'Completion date unavailable.'
+    await notifyOperation(`${completion} ${url}`)
+  } catch (error) {
+    if (isMissingTabError(error)) {
+      console.warn('Could not notify about a completed page because the tab no longer exists:', error)
+    } else {
+      console.error('Failed to notify about a completed page:', error)
+    }
+  } finally {
+    if (readNotifications.get(tabId) === request) readNotifications.delete(tabId)
   }
 }
 
@@ -108,17 +156,32 @@ chrome.runtime.onInstalled.addListener(() => {
 })
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
-  void chrome.tabs.get(tabId).then((tab) => updateBadgeForTab(tabId, tab.url ?? tab.pendingUrl))
+  const request = startBadgeRequest(tabId)
+  void chrome.tabs.get(tabId).then((tab) => updateBadgeForTab(tabId, tab.url ?? tab.pendingUrl, request))
     .catch(logBadgeError)
 })
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.url || changeInfo.status === 'loading') {
+    readNotifications.delete(tabId)
+  }
   if (changeInfo.status === 'complete' || changeInfo.url) {
-    void updateBadgeForTab(tabId, tab.url ?? changeInfo.url)
+    void updateBadgeForTab(tabId, tab.url ?? changeInfo.url, startBadgeRequest(tabId))
+  }
+  const url = tab.url ?? changeInfo.url
+  if (changeInfo.status === 'complete' && url && /^https?:\/\//i.test(url)) {
+    const request = {}
+    readNotifications.set(tabId, request)
+    void notifyIfPageIsRead(tabId, url, request)
   }
 })
 
-// Popup asks for a refresh right after it changes notes for the active tab.
+chrome.tabs.onRemoved.addListener((tabId) => {
+  badgeRequests.delete(tabId)
+  readNotifications.delete(tabId)
+})
+
+// Popup asks for a refresh after changing the page's read state or notes.
 chrome.runtime.onMessage.addListener((message: { type?: string }) => {
   if (message?.type !== 'refresh-badge') {
     return
@@ -126,7 +189,8 @@ chrome.runtime.onMessage.addListener((message: { type?: string }) => {
 
   void chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
     if (tab?.id !== undefined) {
-      void updateBadgeForTab(tab.id, tab.url ?? tab.pendingUrl)
+      readNotifications.delete(tab.id)
+      void updateBadgeForTab(tab.id, tab.url ?? tab.pendingUrl, startBadgeRequest(tab.id))
     }
   }).catch(logBadgeError)
 })

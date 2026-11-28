@@ -23,6 +23,7 @@ import { supabase } from '../supabase'
 import type { ReadingLocation } from '../reading-location'
 import { sendReadingMessage } from '../send-reading-message'
 import { notifyOperation } from '../operation-notification'
+import { formatCompletionDate, localCompletionDate } from '../completion-date'
 
 type PageNote = {
   id: number
@@ -39,6 +40,7 @@ function App() {
   const [tabId, setTabId] = useState<number | null>(null)
   const [pageId, setPageId] = useState<number | null>(null)
   const [isRead, setIsRead] = useState(false)
+  const [completedAt, setCompletedAt] = useState<string | null>(null)
   const [updatingRead, setUpdatingRead] = useState(false)
   const [notes, setNotes] = useState<PageNote[]>([])
   const [location, setLocation] = useState<SavedReadingLocation | null>(null)
@@ -70,7 +72,7 @@ function App() {
     const [pageResult, locationsResult] = await Promise.all([
       supabase
       .from('pages')
-      .select('id, is_read')
+      .select('id, is_read, completed_at')
       .eq('url', url)
       .maybeSingle(),
       supabase
@@ -96,6 +98,7 @@ function App() {
     if (!page) {
       setPageId(null)
       setIsRead(false)
+      setCompletedAt(null)
       setNotes([])
       setLoading(false)
       return
@@ -103,6 +106,7 @@ function App() {
 
     setPageId(page.id)
     setIsRead(page.is_read ?? false)
+    setCompletedAt(page.completed_at ?? null)
 
     const { data, error: notesError } = await supabase
       .from('page_notes')
@@ -200,11 +204,18 @@ function App() {
     const nextIsRead = !isRead
     try {
       const resolvedPageId = await getOrCreatePage(currentUrl)
-      const { error: updateError } = await supabase.from('pages')
-        .update({ is_read: nextIsRead }).eq('id', resolvedPageId).select('id').single()
+      const { data: updatedPage, error: updateError } = await supabase.from('pages')
+        .update({ is_read: nextIsRead, completed_at: nextIsRead ? localCompletionDate() : null })
+        .eq('id', resolvedPageId).select('id, completed_at').single()
       if (updateError) throw new Error(updateError.message)
       setIsRead(nextIsRead)
-      reportSuccess(nextIsRead ? 'Page marked as read.' : 'Page marked as unread.')
+      setCompletedAt(updatedPage.completed_at ?? null)
+      reportSuccess(nextIsRead
+        ? updatedPage.completed_at
+          ? `Page marked as read on ${formatCompletionDate(updatedPage.completed_at)}.`
+          : 'Page marked as read; completion date unavailable.'
+        : 'Page marked as unread.')
+      void chrome.runtime.sendMessage({ type: 'refresh-badge' }).catch((err) => console.error('Failed to refresh badge:', err))
     } catch (err) {
       reportFailure(nextIsRead ? 'Could not mark page as read' : 'Could not mark page as unread', err)
     } finally {
@@ -340,6 +351,12 @@ function App() {
             }
             label="Mark this page as read"
           />
+
+          {isRead && (
+            <Typography color="text.secondary" variant="body2">
+              {completedAt ? `Completed: ${formatCompletionDate(completedAt)}` : 'Completion date unavailable.'}
+            </Typography>
+          )}
 
           {error && <Alert severity="error">{error}</Alert>}
           {success && <Alert severity="success">{success}</Alert>}

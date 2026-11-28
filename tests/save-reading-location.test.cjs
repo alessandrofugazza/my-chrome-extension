@@ -34,6 +34,7 @@ test('saving again replaces only the same user and page', async () => {
       get: async () => ({ url: 'https://example.com/page' }),
       onActivated: { addListener: () => {} },
       onUpdated: { addListener: () => {} },
+      onRemoved: { addListener: () => {} },
     },
     runtime: { onInstalled: { addListener: () => {} }, onMessage: { addListener: () => {} } },
   }
@@ -44,6 +45,8 @@ test('saving again replaces only the same user and page', async () => {
     Error,
     require: (name) => {
       if (name === './supabase') return { supabase }
+      if (name === './operation-notification') return { notifyOperation: async () => {} }
+      if (name === './completion-date') return {}
       if (name === './send-reading-message') {
         return { sendReadingMessage: async () => ({ location: { quote, prefix: '', suffix: '' } }) }
       }

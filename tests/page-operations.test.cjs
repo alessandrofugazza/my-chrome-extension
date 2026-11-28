@@ -9,27 +9,35 @@ const source = fs.readFileSync(path.join(__dirname, '../src/popup/App.tsx'), 'ut
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
 }).outputText
+const completionDate = {}
+vm.runInNewContext(ts.transpileModule(
+  fs.readFileSync(path.join(__dirname, '../src/completion-date.ts'), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
+).outputText, { exports: completionDate })
 
-function createPopup({ missingPage = false } = {}) {
+function createPopup({ missingPage = false, initialRead = false, initialCompletedAt = null } = {}) {
   const state = []
   let stateIndex = 0
   let firstRender = true
   const effects = []
   const messages = []
+  const badgeMessages = []
   let failure = null
   let rows = [{ id: 1, note: 'Original', created_at: '2025-01-01' }]
-  let read = false
+  let read = initialRead
+  let completedAt = initialCompletedAt
   const user = { id: 'user-1' }
 
   function result(table, action, values) {
     if (failure === `${table}:${action}`) return { data: null, error: { message: 'Database failed' } }
     if (table === 'reading_locations') return { data: null, error: null }
     if (table === 'pages') {
-      if (action === 'select') return { data: missingPage ? null : { id: 10, is_read: read }, error: null }
+      if (action === 'select') return { data: missingPage ? null : { id: 10, is_read: read, completed_at: completedAt }, error: null }
       if (action === 'upsert') return { data: { id: 10 }, error: null }
       if (action === 'update') {
         read = values.is_read
-        return { data: { id: 10 }, error: null }
+        completedAt = values.completed_at
+        return { data: { id: 10, completed_at: completedAt }, error: null }
       }
     }
     if (action === 'select') return { data: rows.slice(), error: null }
@@ -85,7 +93,7 @@ function createPopup({ missingPage = false } = {}) {
     exports: {}, Error, console,
     chrome: {
       tabs: { query: async () => [{ id: 1, url: 'https://example.com' }] },
-      runtime: { sendMessage: async () => {} },
+      runtime: { sendMessage: async (message) => { badgeMessages.push(message.type) } },
     },
     require(name) {
       if (name === 'react') return react
@@ -94,6 +102,7 @@ function createPopup({ missingPage = false } = {}) {
       if (name.startsWith('@mui/icons-material/')) return { __esModule: true, default: name }
       if (name === '../supabase') return { supabase }
       if (name === '../operation-notification') return { notifyOperation: (message) => messages.push(message) }
+      if (name === '../completion-date') return completionDate
       if (name === '../send-reading-message') return { sendReadingMessage: async () => ({ ok: true }) }
       throw new Error(`Unexpected import: ${name}`)
     },
@@ -124,11 +133,12 @@ function createPopup({ missingPage = false } = {}) {
   render()
   effects.forEach((effect) => effect())
   return {
-    find, messages,
+    find, messages, badgeMessages,
     fail: (operation) => { failure = operation },
     clearFailure: () => { failure = null },
     rows: () => rows,
     read: () => read,
+    completedAt: () => completedAt,
   }
 }
 
@@ -163,23 +173,37 @@ test('adding, editing, deleting, and toggling read report actual outcomes', asyn
   assert.equal(popup.rows()[1].note, 'Changed')
 
   popup.fail('pages:update')
+  const badgeMessagesBeforeToggle = popup.badgeMessages.length
   popup.find((node) => node.type === 'Checkbox').props.onChange()
   await flush()
   assert.match(popup.messages.at(-1), /Could not mark page as read: Database failed/)
   assert.equal(popup.read(), false)
+  assert.equal(popup.completedAt(), null)
+  assert.equal(popup.badgeMessages.length, badgeMessagesBeforeToggle)
   popup.clearFailure()
   popup.find((node) => node.type === 'Checkbox').props.onChange()
   await flush()
-  assert.equal(popup.messages.at(-1), 'Page marked as read.')
+  assert.match(popup.completedAt(), /^\d{4}-\d{2}-\d{2}$/)
+  const displayDate = new Date(`${popup.completedAt()}T00:00:00`).toLocaleDateString()
+  assert.equal(popup.messages.at(-1), `Page marked as read on ${displayDate}.`)
+  assert.equal(
+    popup.find((node) => node.props.children === `Completed: ${displayDate}`).type,
+    'Typography',
+  )
+  assert.equal(popup.badgeMessages.at(-1), 'refresh-badge')
+  assert.equal(popup.badgeMessages.length, badgeMessagesBeforeToggle + 1)
   popup.fail('pages:update')
   popup.find((node) => node.type === 'Checkbox').props.onChange()
   await flush()
   assert.match(popup.messages.at(-1), /Could not mark page as unread/)
   assert.equal(popup.read(), true)
+  assert.ok(popup.completedAt())
   popup.clearFailure()
   popup.find((node) => node.type === 'Checkbox').props.onChange()
   await flush()
   assert.equal(popup.messages.at(-1), 'Page marked as unread.')
+  assert.equal(popup.completedAt(), null)
+  assert.equal(popup.badgeMessages.length, badgeMessagesBeforeToggle + 2)
 
   popup.fail('page_notes:delete')
   popup.find(aria('Delete note')).props.onClick()
@@ -204,4 +228,18 @@ test('page creation failures notify the user and retain the note draft', async (
   popup.find((node) => node.type === 'Checkbox').props.onChange()
   await flush()
   assert.match(popup.messages.at(-1), /Could not mark page as read: Database failed/)
+})
+
+test('shows saved completion dates and identifies older pages with unknown dates', async () => {
+  const date = '2025-01-02'
+  const popup = createPopup({ initialRead: true, initialCompletedAt: date })
+  await flush()
+  assert.equal(
+    popup.find((node) => node.props.children === `Completed: ${new Date(`${date}T00:00:00`).toLocaleDateString()}`).type,
+    'Typography',
+  )
+
+  const legacyPopup = createPopup({ initialRead: true })
+  await flush()
+  assert.equal(legacyPopup.find((node) => node.props.children === 'Completion date unavailable.').type, 'Typography')
 })

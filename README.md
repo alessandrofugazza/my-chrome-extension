@@ -5,6 +5,35 @@
 Use the popup to add, edit, or delete notes and to mark the current page as
 read or unread. The options page can also delete individual notes or all notes
 for a page. Chrome notifications and in-page messages report the outcome.
+The toolbar badge shows `DONE` for read pages, or `NOTE` for unread pages with
+notes. Read status takes priority when a page has both.
+
+Run this in the Supabase SQL editor before using completion dates. It converts
+existing timestamps to calendar dates in the Europe/Rome time zone:
+
+```sql
+alter table public.pages add column if not exists completed_at date;
+
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'pages'
+      and column_name = 'completed_at' and data_type = 'timestamp with time zone'
+  ) then
+    alter table public.pages
+      alter column completed_at type date
+      using (completed_at at time zone 'Europe/Rome')::date;
+  end if;
+end;
+$$;
+```
+
+The popup and notification show the completion date. New dates use the device's
+local calendar day, regardless of its time zone.
+Opening or reloading a completed page also shows a notification. Marking it
+unread clears the date; marking it read again records a new date. Pages
+marked read before this column was added have an unknown completion date.
 
 Editing uses the existing `page_notes` table. No schema change is needed if
 authenticated users already have update permission and a row-level security
@@ -89,7 +118,7 @@ create policy "Users can delete their own reading locations"
 ```
 
 Run the policy statements once; they will report an error if those policies
-already exist. The existing `pages` and `page_notes` tables are unchanged.
+already exist. The reading locations setup does not change `pages` or `page_notes`.
 
 ### Upgrade an existing reading locations table
 

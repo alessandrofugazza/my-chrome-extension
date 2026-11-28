@@ -18,6 +18,7 @@ function loadBackground({ get, query, setBadgeText, supabase }) {
   const warnings = []
   const errors = []
   const notifications = []
+  const notificationOutcomes = []
   const chrome = {
     contextMenus: { onClicked: { addListener: () => {} } },
     tabs: {
@@ -44,12 +45,12 @@ function loadBackground({ get, query, setBadgeText, supabase }) {
     require: (name) => {
       if (name === './supabase') return { supabase }
       if (name === './send-reading-message') return {}
-      if (name === './operation-notification') return { notifyOperation: async (message) => { notifications.push(message) } }
+      if (name === './operation-notification') return { notifyOperation: async (message, outcome) => { notifications.push(message); notificationOutcomes.push(outcome) } }
       if (name === './completion-date') return completionDate
       throw new Error(`Unexpected import: ${name}`)
     },
   })
-  return { listeners, warnings, errors, notifications }
+  return { listeners, warnings, errors, notifications, notificationOutcomes }
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve))
@@ -191,7 +192,7 @@ test('notifies when a completed page loads, including its saved date or an unkno
   const supabase = {
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: page, error: null }) }) }) }),
   }
-  const { listeners, notifications, errors } = loadBackground({
+  const { listeners, notifications, notificationOutcomes, errors } = loadBackground({
     get: async () => tab,
     setBadgeText: async () => {},
     supabase,
@@ -200,6 +201,7 @@ test('notifies when a completed page loads, including its saved date or an unkno
   listeners.updated(123, { status: 'complete' }, tab)
   await settle()
   assert.equal(notifications[0], `Completed: ${new Date(`${date}T00:00:00`).toLocaleDateString()}. ${tab.url}`)
+  assert.equal(notificationOutcomes[0], 'success')
 
   page = { id: 1, is_read: true, completed_at: null }
   listeners.updated(123, { status: 'complete' }, tab)

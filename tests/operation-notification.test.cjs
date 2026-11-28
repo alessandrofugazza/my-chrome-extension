@@ -21,11 +21,18 @@ test('creates a Chrome notification and logs delivery errors', async () => {
     console: { error: (...args) => errors.push(args) },
   }
   vm.runInNewContext(compiled, sandbox)
-  sandbox.exports.notifyOperation('Note added.')
+  await sandbox.exports.notifyOperation('Note added.', 'success')
   assert.equal(notifications[0].message, 'Note added.')
   assert.equal(notifications[0].title, 'Page notes')
+  assert.equal(notifications[0].iconUrl, 'icons/success.png')
+  await sandbox.exports.notifyOperation('Could not save.', 'failure', 'Reading location')
+  assert.equal(notifications[1].message, 'Could not save.')
+  assert.equal(notifications[1].title, 'Reading location')
+  assert.equal(notifications[1].iconUrl, 'icons/failure.png')
+  for (const notification of notifications) {
+    assert.ok(fs.existsSync(path.join(__dirname, '../public', notification.iconUrl)))
+  }
   reject = true
-  sandbox.exports.notifyOperation('Could not delete note.')
-  await new Promise((resolve) => setImmediate(resolve))
+  await sandbox.exports.notifyOperation('Could not delete note.', 'failure')
   assert.match(errors[0][0], /Failed to show operation notification/)
 })

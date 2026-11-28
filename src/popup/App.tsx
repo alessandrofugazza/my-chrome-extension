@@ -56,14 +56,14 @@ function App() {
 
   function reportSuccess(message: string) {
     setSuccess(message)
-    void notifyOperation(message)
+    void notifyOperation(message, 'success')
   }
 
   function reportFailure(action: string, error: unknown) {
     const detail = error instanceof Error ? error.message : 'Unexpected error.'
     const message = `${action}: ${detail}`
     setError(message)
-    void notifyOperation(message)
+    void notifyOperation(message, 'failure')
   }
 
   const loadNotes = useCallback(async (url: string) => {

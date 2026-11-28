@@ -1,9 +1,9 @@
-export async function notifyOperation(message: string) {
+export async function notifyOperation(message: string, outcome: 'success' | 'failure', title = 'Page notes') {
   try {
     await chrome.notifications.create({
       type: 'basic',
-      iconUrl: 'icons/icon.png',
-      title: 'Page notes',
+      iconUrl: outcome === 'success' ? 'icons/success.png' : 'icons/failure.png',
+      title,
       message,
     })
   } catch (error) {

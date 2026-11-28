@@ -13,15 +13,6 @@ function startBadgeRequest(tabId: number) {
   return request
 }
 
-async function notifyReadingLocation(message: string) {
-  await chrome.notifications.create({
-    type: 'basic',
-    iconUrl: 'icons/icon.png',
-    title: 'Reading location',
-    message,
-  })
-}
-
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== READING_LOCATION_MENU) return
 
@@ -59,15 +50,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         { onConflict: 'user_id,url' },
       )
       if (error) throw new Error(error.message)
-      await notifyReadingLocation('Reading location saved or replaced. Open the popup to return to this text.')
+      await notifyOperation('Reading location saved or replaced. Open the popup to return to this text.', 'success', 'Reading location')
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save the reading location.'
       console.error('Failed to save reading location:', error)
-      try {
-        await notifyReadingLocation(message)
-      } catch (notificationError) {
-        console.error('Failed to show reading location notification:', notificationError)
-      }
+      await notifyOperation(message, 'failure', 'Reading location')
     }
   })()
 })
@@ -137,7 +124,7 @@ async function notifyIfPageIsRead(tabId: number, url: string, request: object) {
     const completion = page.completed_at
       ? `Completed: ${formatCompletionDate(page.completed_at)}.`
       : 'Completion date unavailable.'
-    await notifyOperation(`${completion} ${url}`)
+    await notifyOperation(`${completion} ${url}`, 'success')
   } catch (error) {
     if (isMissingTabError(error)) {
       console.warn('Could not notify about a completed page because the tab no longer exists:', error)

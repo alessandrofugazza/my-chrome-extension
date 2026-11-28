@@ -5,6 +5,7 @@
 Use the popup to add, edit, or delete notes and to mark the current page as
 read or unread. The options page can also delete individual notes or all notes
 for a page. Chrome notifications and in-page messages report the outcome.
+Notifications use a green check for success and a red cross for failure.
 The toolbar badge shows `DONE` for read pages, or `NOTE` for unread pages with
 notes. Read status takes priority when a page has both.
 

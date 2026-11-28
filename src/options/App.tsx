@@ -62,14 +62,14 @@ export default function App() {
 
   function reportNoteSuccess(message: string) {
     setNotesSuccess(message)
-    void notifyOperation(message)
+    void notifyOperation(message, 'success')
   }
 
   function reportNoteFailure(action: string, error: unknown) {
     const detail = error instanceof Error ? error.message : 'Unexpected error.'
     const message = `${action}: ${detail}`
     setNotesError(message)
-    void notifyOperation(message)
+    void notifyOperation(message, 'failure')
   }
 
   const fetchAllNotes = useCallback(async () => {

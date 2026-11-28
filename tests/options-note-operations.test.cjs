@@ -18,6 +18,7 @@ function createOptions() {
   let index = 0
   let failure = null
   const messages = []
+  const outcomes = []
   const react = {
     useState(initial) {
       const current = index++
@@ -54,7 +55,7 @@ function createOptions() {
       if (name.startsWith('@mui/icons-material/')) return { __esModule: true, default: name }
       if (name === '../supabase') return { supabase }
       if (name === '../auth') return {}
-      if (name === '../operation-notification') return { notifyOperation: (message) => messages.push(message) }
+      if (name === '../operation-notification') return { notifyOperation: (message, outcome) => { messages.push(message); outcomes.push(outcome) } }
       throw new Error(`Unexpected import: ${name}`)
     },
   }
@@ -76,7 +77,7 @@ function createOptions() {
     assert.ok(found, `Missing ${title}`)
     return found
   }
-  return { find, messages, fail: (table) => { failure = table }, notes: () => state[5] }
+  return { find, messages, outcomes, fail: (table) => { failure = table }, notes: () => state[5] }
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
@@ -87,11 +88,13 @@ test('options reports individual deletion success and failure', async () => {
   options.find('Delete note').props.onClick()
   await flush()
   assert.match(options.messages.at(-1), /Could not delete note: Database failed/)
+  assert.equal(options.outcomes.at(-1), 'failure')
   assert.equal(options.notes().length, 1)
   options.fail(null)
   options.find('Delete note').props.onClick()
   await flush()
   assert.equal(options.messages.at(-1), 'Note deleted.')
+  assert.equal(options.outcomes.at(-1), 'success')
   assert.equal(options.notes().length, 0)
 })
 
@@ -107,6 +110,7 @@ test('options reports bulk deletion and a partial page cleanup failure accuratel
   click()
   await flush()
   assert.match(options.messages.at(-1), /Notes deleted, but could not delete the page: Database failed/)
+  assert.equal(options.outcomes.at(-1), 'failure')
   assert.equal(options.notes().length, 0)
 
   const successful = createOptions()

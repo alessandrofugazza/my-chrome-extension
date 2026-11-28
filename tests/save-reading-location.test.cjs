@@ -15,6 +15,8 @@ test('saving again replaces only the same user and page', async () => {
   let click
   let notify
   let capturedFrameId
+  let rejectNotification = false
+  let notificationsSent = 0
   const errors = []
   const supabase = {
     auth: { getUser: async () => ({ data: { user: { id: userId } }, error: null }) },
@@ -31,7 +33,11 @@ test('saving again replaces only the same user and page', async () => {
   }
   const chrome = {
     contextMenus: { onClicked: { addListener: (handler) => { click = handler } } },
-    notifications: { create: async (notification) => { notify(notification) } },
+    notifications: { create: async (notification) => {
+      notificationsSent++
+      notify(notification)
+      if (rejectNotification) throw new Error('Notifications unavailable')
+    } },
     tabs: {
       get: async () => ({ url: 'https://example.com/page' }),
       onActivated: { addListener: () => {} },
@@ -47,7 +53,7 @@ test('saving again replaces only the same user and page', async () => {
     Error,
     require: (name) => {
       if (name === './supabase') return { supabase }
-      if (name === './operation-notification') return { notifyOperation: async () => {} }
+      if (name === './operation-notification') return notificationModule
       if (name === './completion-date') return {}
       if (name === './send-reading-message') {
         return { sendReadingMessage: async (_tabId, _url, _message, frameId) => {
@@ -58,6 +64,12 @@ test('saving again replaces only the same user and page', async () => {
       throw new Error(`Unexpected import: ${name}`)
     },
   }
+  const notificationModule = {}
+  const notificationSource = fs.readFileSync(path.join(__dirname, '../src/operation-notification.ts'), 'utf8')
+  vm.runInNewContext(
+    ts.transpileModule(notificationSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { exports: notificationModule, chrome, console: sandbox.console },
+  )
   vm.runInNewContext(compiled, sandbox)
 
   async function save(text, frameId = 0) {
@@ -66,6 +78,8 @@ test('saving again replaces only the same user and page', async () => {
     click({ menuItemId: 'save-reading-location', frameId }, { id: 1, url: 'https://example.com/page' })
     const notification = await finished
     assert.match(notification.message, /saved or replaced/i)
+    assert.equal(notification.iconUrl, 'icons/success.png')
+    assert.equal(notification.title, 'Reading location')
   }
 
   await save('first')
@@ -76,7 +90,9 @@ test('saving again replaces only the same user and page', async () => {
   quote = 'should not be saved'
   const failed = new Promise((resolve) => { notify = resolve })
   click({ menuItemId: 'save-reading-location', frameId: 42, frameUrl: 'https://changed.example/' }, { id: 1, url: 'https://example.com/page' })
-  assert.match((await failed).message, /frame changed/)
+  const failedNotification = await failed
+  assert.match(failedNotification.message, /frame changed/)
+  assert.equal(failedNotification.iconUrl, 'icons/failure.png')
   assert.equal(rows.get('user-1|https://example.com/page').quote, 'second')
   assert.equal(errors.length, 1)
   await save('main page')
@@ -87,4 +103,12 @@ test('saving again replaces only the same user and page', async () => {
   assert.equal(rows.size, 2)
   assert.equal(rows.get('user-1|https://example.com/page').quote, 'main page')
   assert.equal(rows.get('user-2|https://example.com/page').quote, 'other user')
+
+  rejectNotification = true
+  const previousCount = notificationsSent
+  await save('saved despite notification failure')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(rows.get('user-2|https://example.com/page').quote, 'saved despite notification failure')
+  assert.equal(notificationsSent, previousCount + 1)
+  assert.match(errors.at(-1)[0], /Failed to show operation notification/)
 })

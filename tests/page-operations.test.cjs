@@ -21,6 +21,7 @@ function createPopup({ missingPage = false, initialRead = false, initialComplete
   let firstRender = true
   const effects = []
   const messages = []
+  const outcomes = []
   const badgeMessages = []
   let failure = null
   let rows = [{ id: 1, note: 'Original', created_at: '2025-01-01' }]
@@ -101,7 +102,7 @@ function createPopup({ missingPage = false, initialRead = false, initialComplete
       if (name === '@mui/material') return new Proxy({}, { get: (_, key) => key })
       if (name.startsWith('@mui/icons-material/')) return { __esModule: true, default: name }
       if (name === '../supabase') return { supabase }
-      if (name === '../operation-notification') return { notifyOperation: (message) => messages.push(message) }
+      if (name === '../operation-notification') return { notifyOperation: (message, outcome) => { messages.push(message); outcomes.push(outcome) } }
       if (name === '../completion-date') return completionDate
       if (name === '../send-reading-message') return { goToReadingMessage: async () => ({ ok: true }) }
       throw new Error(`Unexpected import: ${name}`)
@@ -133,7 +134,7 @@ function createPopup({ missingPage = false, initialRead = false, initialComplete
   render()
   effects.forEach((effect) => effect())
   return {
-    find, messages, badgeMessages,
+    find, messages, outcomes, badgeMessages,
     fail: (operation) => { failure = operation },
     clearFailure: () => { failure = null },
     rows: () => rows,
@@ -155,10 +156,12 @@ test('adding, editing, deleting, and toggling read report actual outcomes', asyn
   popup.fail('page_notes:insert')
   await popup.find((node) => node.type === 'Box' && node.props.onSubmit).props.onSubmit(submit)
   assert.match(popup.messages.at(-1), /Could not add note: Database failed/)
+  assert.equal(popup.outcomes.at(-1), 'failure')
   assert.equal(popup.rows().length, 1)
   popup.clearFailure()
   await popup.find((node) => node.type === 'Box' && node.props.onSubmit).props.onSubmit(submit)
   assert.equal(popup.messages.at(-1), 'Note added.')
+  assert.equal(popup.outcomes.at(-1), 'success')
   assert.equal(popup.rows().length, 2)
 
   popup.find(aria('Edit note')).props.onClick()
@@ -177,6 +180,7 @@ test('adding, editing, deleting, and toggling read report actual outcomes', asyn
   popup.find((node) => node.type === 'Checkbox').props.onChange()
   await flush()
   assert.match(popup.messages.at(-1), /Could not mark page as read: Database failed/)
+  assert.equal(popup.outcomes.at(-1), 'failure')
   assert.equal(popup.read(), false)
   assert.equal(popup.completedAt(), null)
   assert.equal(popup.badgeMessages.length, badgeMessagesBeforeToggle)
@@ -186,6 +190,7 @@ test('adding, editing, deleting, and toggling read report actual outcomes', asyn
   assert.match(popup.completedAt(), /^\d{4}-\d{2}-\d{2}$/)
   const displayDate = new Date(`${popup.completedAt()}T00:00:00`).toLocaleDateString()
   assert.equal(popup.messages.at(-1), `Page marked as read on ${displayDate}.`)
+  assert.equal(popup.outcomes.at(-1), 'success')
   assert.equal(
     popup.find((node) => node.props.children === `Completed: ${displayDate}`).type,
     'Typography',

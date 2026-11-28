@@ -15,7 +15,7 @@ vm.runInNewContext(ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS } },
 ).outputText, { exports: completionDate })
 
-function createPopup({ missingPage = false, initialRead = false, initialCompletedAt = null } = {}) {
+function createPopup({ missingPage = false, initialRead = false, initialCompletedAt = null, initialLocation = null } = {}) {
   const state = []
   let stateIndex = 0
   let firstRender = true
@@ -25,13 +25,21 @@ function createPopup({ missingPage = false, initialRead = false, initialComplete
   const badgeMessages = []
   let failure = null
   let rows = [{ id: 1, note: 'Original', created_at: '2025-01-01' }]
+  let readingLocation = initialLocation
   let read = initialRead
   let completedAt = initialCompletedAt
   const user = { id: 'user-1' }
 
   function result(table, action, values) {
     if (failure === `${table}:${action}`) return { data: null, error: { message: 'Database failed' } }
-    if (table === 'reading_locations') return { data: null, error: null }
+    if (table === 'reading_locations') {
+      if (action === 'select') return { data: readingLocation, error: null }
+      if (action === 'delete') {
+        if (!readingLocation || readingLocation.id !== values.id) return { data: null, error: { message: 'No matching reading location' } }
+        readingLocation = null
+        return { data: { id: values.id }, error: null }
+      }
+    }
     if (table === 'pages') {
       if (action === 'select') return { data: missingPage ? null : { id: 10, is_read: read, completed_at: completedAt }, error: null }
       if (action === 'upsert') return { data: { id: 10 }, error: null }
@@ -140,6 +148,8 @@ function createPopup({ missingPage = false, initialRead = false, initialComplete
     rows: () => rows,
     read: () => read,
     completedAt: () => completedAt,
+    readingLocation: () => readingLocation,
+    removeLocationFromDatabase: () => { readingLocation = null },
   }
 }
 
@@ -247,4 +257,39 @@ test('shows saved completion dates and identifies older pages with unknown dates
   const legacyPopup = createPopup({ initialRead: true })
   await flush()
   assert.equal(legacyPopup.find((node) => node.props.children === 'Completion date unavailable.').type, 'Typography')
+})
+
+test('deletes a reading location only after the database confirms it', async () => {
+  const location = { id: 'location-1', quote: 'Saved text', prefix: '', suffix: '', frame_url: null }
+  const popup = createPopup({ initialLocation: location })
+  await flush()
+
+  popup.fail('reading_locations:delete')
+  popup.find(aria('Delete reading location')).props.onClick()
+  await flush()
+  assert.equal(popup.readingLocation(), location)
+  assert.equal(popup.outcomes.at(-1), 'failure')
+  assert.match(popup.messages.at(-1), /Could not delete reading location: Database failed/)
+  popup.find(aria('Delete reading location'))
+
+  popup.clearFailure()
+  popup.find(aria('Delete reading location')).props.onClick()
+  await flush()
+  assert.equal(popup.readingLocation(), null)
+  assert.equal(popup.outcomes.at(-1), 'success')
+  assert.equal(popup.messages.at(-1), 'Reading location deleted.')
+  popup.find((node) => node.props.children === 'Select text on the page and right-click to save a location.')
+})
+
+test('reports when a reading location is no longer available to delete', async () => {
+  const popup = createPopup({
+    initialLocation: { id: 'location-1', quote: 'Saved text', prefix: '', suffix: '', frame_url: null },
+  })
+  await flush()
+  popup.removeLocationFromDatabase()
+  popup.find(aria('Delete reading location')).props.onClick()
+  await flush()
+  assert.equal(popup.outcomes.at(-1), 'failure')
+  assert.match(popup.messages.at(-1), /No matching reading location/)
+  popup.find(aria('Delete reading location'))
 })

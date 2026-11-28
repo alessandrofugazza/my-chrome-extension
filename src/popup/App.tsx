@@ -45,6 +45,7 @@ function App() {
   const [updatingRead, setUpdatingRead] = useState(false)
   const [notes, setNotes] = useState<PageNote[]>([])
   const [location, setLocation] = useState<SavedReadingLocation | null>(null)
+  const [deletingLocation, setDeletingLocation] = useState(false)
   const [newNote, setNewNote] = useState('')
   const [editingNoteId, setEditingNoteId] = useState<number | null>(null)
   const [editedNote, setEditedNote] = useState('')
@@ -318,12 +319,19 @@ function App() {
   }
 
   async function removeLocation(id: string) {
+    if (deletingLocation) return
+    setDeletingLocation(true)
     setError(null)
-    const { error: deleteError } = await supabase.from('reading_locations').delete().eq('id', id)
-    if (deleteError) {
-      setError(deleteError.message)
-    } else {
+    setSuccess(null)
+    try {
+      const { error: deleteError } = await supabase.from('reading_locations').delete().eq('id', id).select('id').single()
+      if (deleteError) throw new Error(deleteError.message)
       setLocation((current) => current?.id === id ? null : current)
+      reportSuccess('Reading location deleted.')
+    } catch (err) {
+      reportFailure('Could not delete reading location', err)
+    } finally {
+      setDeletingLocation(false)
     }
   }
 
@@ -378,7 +386,9 @@ function App() {
                     <IconButton
                       aria-label="Delete reading location"
                       color="error"
+                      disabled={deletingLocation}
                       edge="end"
+                      title="Delete reading location"
                       onClick={() => void removeLocation(location.id)}
                     >
                       <DeleteOutlinedIcon />

@@ -66,7 +66,8 @@ see their own pages and notes.
 Sign in on the extension's options page. On a normal web page, select text in
 the page or an embedded frame and choose **Save reading location** from the right-click menu.
 Open the extension popup on the same URL to return to or delete the saved
-location. Each user has one location per exact URL; saving again replaces it.
+location using the red trash icon. Each user has one location per exact URL;
+saving again replaces it.
 Locations sync through Supabase and are private to the signed-in user. Chrome
 notifications report whether saving succeeded. **Go to text** highlights the
 saved passage until the page reloads.

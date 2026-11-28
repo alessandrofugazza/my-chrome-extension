@@ -11,16 +11,16 @@ function getDocumentText(): { text: string; nodes: Text[] } {
 function captureReadingLocation(): ReadingLocation {
   const selection = window.getSelection()
   if (!document.body || !selection || selection.rangeCount !== 1 || selection.isCollapsed) {
-    throw new Error('Select text in the main page before saving a reading location.')
+    throw new Error('Select text on the page before saving a reading location.')
   }
   const active = document.activeElement
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || (active instanceof HTMLElement && active.isContentEditable)) {
-    throw new Error('Select text in the main page, not in an input or editable field.')
+    throw new Error('Select text on the page, not in an input or editable field.')
   }
 
   const range = selection.getRangeAt(0)
   if (!document.body.contains(range.commonAncestorContainer)) {
-    throw new Error('Select text in the main page, not in an input or embedded frame.')
+    throw new Error('Select text on the page, not in an input or editable field.')
   }
 
   const quote = range.toString()
@@ -32,7 +32,7 @@ function captureReadingLocation(): ReadingLocation {
   const start = before.toString().length
   const { text } = getDocumentText()
   if (text.slice(start, start + quote.length) !== quote) {
-    throw new Error('Could not capture this selection. Try selecting text in the main page.')
+    throw new Error('Could not capture this selection. Try selecting different text.')
   }
 
   return {
@@ -101,10 +101,21 @@ declare global {
 
 if (!window.readingLocationListenerInstalled) {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message?.type !== 'capture-reading-location' && message?.type !== 'go-to-reading-location') return
+    if (message?.type !== 'capture-reading-location' && message?.type !== 'find-reading-location' && message?.type !== 'go-to-reading-location') return
     try {
+      if (message.frameUrl !== undefined && message.frameUrl !== window.location.href) {
+        throw new Error('The embedded frame changed before the reading location could be used.')
+      }
       if (message.type === 'capture-reading-location') {
-        sendResponse({ location: captureReadingLocation() })
+        sendResponse({ location: captureReadingLocation(), frameUrl: window.location.href })
+      } else if (message.type === 'find-reading-location') {
+        if (!document.body) throw new Error('The embedded frame is not ready yet.')
+        const { text } = getDocumentText()
+        const found = findReadingLocation(text, message.location) !== null
+        if (!found && text.includes(message.location.quote)) {
+          throw new Error('The saved text is ambiguous in an embedded frame.')
+        }
+        sendResponse({ found, frameUrl: window.location.href })
       } else {
         goToReadingLocation(message.location)
         sendResponse({ ok: true })

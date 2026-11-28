@@ -103,7 +103,7 @@ function createPopup({ missingPage = false, initialRead = false, initialComplete
       if (name === '../supabase') return { supabase }
       if (name === '../operation-notification') return { notifyOperation: (message) => messages.push(message) }
       if (name === '../completion-date') return completionDate
-      if (name === '../send-reading-message') return { sendReadingMessage: async () => ({ ok: true }) }
+      if (name === '../send-reading-message') return { goToReadingMessage: async () => ({ ok: true }) }
       throw new Error(`Unexpected import: ${name}`)
     },
   }

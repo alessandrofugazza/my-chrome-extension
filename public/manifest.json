@@ -13,12 +13,18 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content.js", "reading-content.js"]
+      "js": ["content.js"]
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["reading-content.js"],
+      "all_frames": true,
+      "match_origin_as_fallback": true
     }
   ],
   "icons": {
     "128": "icons/icon.png"
   },
-  "permissions": ["storage", "activeTab", "tabs", "contextMenus", "notifications", "scripting"],
+  "permissions": ["storage", "activeTab", "tabs", "contextMenus", "notifications", "scripting", "webNavigation"],
   "host_permissions": ["https://nqlsmikyyesdkpoajrkq.supabase.co/*"]
 }

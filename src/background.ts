@@ -30,17 +30,18 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       if (tab?.id === undefined || !tab.url || !/^https?:\/\//i.test(tab.url)) {
         throw new Error('Reading locations are only available on normal web pages.')
       }
-      if (info.frameId && info.frameId !== 0) {
-        throw new Error('Select text in the main page, not in an embedded frame.')
-      }
-
+      const frameId = info.frameId ?? 0
       const response = await sendReadingMessage(
         tab.id,
         tab.url,
         { type: 'capture-reading-location' },
+        frameId,
       )
       if (response?.error || !response?.location) {
         throw new Error(response?.error ?? 'Could not capture the selected text.')
+      }
+      if (frameId !== 0 && (!response.frameUrl || (info.frameUrl && info.frameUrl !== response.frameUrl))) {
+        throw new Error('The embedded frame changed before the selection could be saved.')
       }
       const currentTab = await chrome.tabs.get(tab.id)
       if (currentTab.url !== tab.url) throw new Error('The page changed before the selection could be saved.')
@@ -52,6 +53,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         {
           user_id: user.id,
           url: tab.url,
+          frame_url: frameId === 0 ? null : response.frameUrl,
           ...response.location,
         },
         { onConflict: 'user_id,url' },

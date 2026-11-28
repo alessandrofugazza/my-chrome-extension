@@ -63,17 +63,30 @@ see their own pages and notes.
 ## Reading locations
 
 Sign in on the extension's options page. On a normal web page, select text in
-the main page and choose **Save reading location** from the right-click menu.
+the page or an embedded frame and choose **Save reading location** from the right-click menu.
 Open the extension popup on the same URL to return to or delete the saved
 location. Each user has one location per exact URL; saving again replaces it.
 Locations sync through Supabase and are private to the signed-in user. Chrome
 notifications report whether saving succeeded.
 
 The URL must match exactly, including its query and fragment. Selections in
-inputs, editable fields, shadow roots, embedded frames, and Chrome's internal
-pages are not supported. If the page changes, a saved passage may no longer be
-found. Reload the extension after building and accept any new permissions.
-Chrome may block extensions on some pages, such as the Chrome Web Store.
+inputs, editable fields, shadow roots, and Chrome's internal pages are not
+supported. For embedded frames, if the frame URL changes, the extension searches
+related frames for a unique match. If the page changes, a saved
+passage may no longer be found. Reload the extension after building, accept
+the webNavigation permission, and reload open pages. Chrome may block extensions
+on some pages or frames, such as the Chrome Web Store.
+The full embedded frame URL is stored in Supabase, including any query string
+or fragment.
+
+To add embedded-frame support to an existing installation, run this in the
+Supabase SQL editor:
+
+```sql
+alter table public.reading_locations add column if not exists frame_url text;
+```
+
+Existing locations remain associated with the main page.
 
 ### Supabase setup
 
@@ -86,6 +99,7 @@ create table if not exists public.reading_locations (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   url text not null,
+  frame_url text,
   quote text not null,
   prefix text not null default '',
   suffix text not null default '',

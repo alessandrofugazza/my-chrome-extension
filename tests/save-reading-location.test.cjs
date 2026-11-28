@@ -14,6 +14,8 @@ test('saving again replaces only the same user and page', async () => {
   let quote = ''
   let click
   let notify
+  let capturedFrameId
+  const errors = []
   const supabase = {
     auth: { getUser: async () => ({ data: { user: { id: userId } }, error: null }) },
     from: (table) => {
@@ -41,34 +43,48 @@ test('saving again replaces only the same user and page', async () => {
   const sandbox = {
     exports: {},
     chrome,
-    console,
+    console: { error: (...args) => { errors.push(args) } },
     Error,
     require: (name) => {
       if (name === './supabase') return { supabase }
       if (name === './operation-notification') return { notifyOperation: async () => {} }
       if (name === './completion-date') return {}
       if (name === './send-reading-message') {
-        return { sendReadingMessage: async () => ({ location: { quote, prefix: '', suffix: '' } }) }
+        return { sendReadingMessage: async (_tabId, _url, _message, frameId) => {
+          capturedFrameId = frameId
+          return { location: { quote, prefix: '', suffix: '' }, frameUrl: frameId ? 'https://frame.example/' : 'https://example.com/page' }
+        } }
       }
       throw new Error(`Unexpected import: ${name}`)
     },
   }
   vm.runInNewContext(compiled, sandbox)
 
-  async function save(text) {
+  async function save(text, frameId = 0) {
     quote = text
     const finished = new Promise((resolve) => { notify = resolve })
-    click({ menuItemId: 'save-reading-location', frameId: 0 }, { id: 1, url: 'https://example.com/page' })
+    click({ menuItemId: 'save-reading-location', frameId }, { id: 1, url: 'https://example.com/page' })
     const notification = await finished
     assert.match(notification.message, /saved or replaced/i)
   }
 
   await save('first')
-  await save('second')
+  assert.equal(rows.get('user-1|https://example.com/page').frame_url, null)
+  await save('second', 42)
+  assert.equal(capturedFrameId, 42)
+  assert.equal(rows.get('user-1|https://example.com/page').frame_url, 'https://frame.example/')
+  quote = 'should not be saved'
+  const failed = new Promise((resolve) => { notify = resolve })
+  click({ menuItemId: 'save-reading-location', frameId: 42, frameUrl: 'https://changed.example/' }, { id: 1, url: 'https://example.com/page' })
+  assert.match((await failed).message, /frame changed/)
+  assert.equal(rows.get('user-1|https://example.com/page').quote, 'second')
+  assert.equal(errors.length, 1)
+  await save('main page')
+  assert.equal(rows.get('user-1|https://example.com/page').frame_url, null)
   userId = 'user-2'
   await save('other user')
 
   assert.equal(rows.size, 2)
-  assert.equal(rows.get('user-1|https://example.com/page').quote, 'second')
+  assert.equal(rows.get('user-1|https://example.com/page').quote, 'main page')
   assert.equal(rows.get('user-2|https://example.com/page').quote, 'other user')
 })

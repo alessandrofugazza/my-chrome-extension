@@ -21,7 +21,7 @@ import AddIcon from '@mui/icons-material/Add'
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined'
 import { supabase } from '../supabase'
 import type { ReadingLocation } from '../reading-location'
-import { sendReadingMessage } from '../send-reading-message'
+import { goToReadingMessage } from '../send-reading-message'
 import { notifyOperation } from '../operation-notification'
 import { formatCompletionDate, localCompletionDate } from '../completion-date'
 
@@ -33,6 +33,7 @@ type PageNote = {
 
 type SavedReadingLocation = ReadingLocation & {
   id: string
+  frame_url: string | null
 }
 
 function App() {
@@ -77,7 +78,7 @@ function App() {
       .maybeSingle(),
       supabase
         .from('reading_locations')
-        .select('id, quote, prefix, suffix')
+        .select('id, quote, prefix, suffix, frame_url')
         .eq('url', url)
         .maybeSingle(),
     ])
@@ -303,10 +304,11 @@ function App() {
       if (tabId === null) throw new Error('Could not find the original tab.')
       const tab = await chrome.tabs.get(tabId)
       if (tab.url !== currentUrl) throw new Error('The tab has navigated to a different page. Reopen the popup.')
-      const response = await sendReadingMessage(
+      const response = await goToReadingMessage(
         tabId,
         currentUrl,
-        { type: 'go-to-reading-location', location },
+        location,
+        location.frame_url,
       )
       if (!response?.ok) throw new Error(response?.error ?? 'Could not find the saved text.')
       window.close()

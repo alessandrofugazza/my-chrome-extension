@@ -60,13 +60,21 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   })()
 })
 
-async function updateBadgeForTab(tabId: number, url: string | undefined) {
-  if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) {
-    await chrome.action.setBadgeText({ tabId, text: '' })
-    return
+function logBadgeError(error: unknown) {
+  if (error instanceof Error && /^No tab with id: \d+\.?$/.test(error.message)) {
+    console.warn('Could not update badge because the tab no longer exists:', error)
+  } else {
+    console.error('Failed to update badge:', error)
   }
+}
 
+async function updateBadgeForTab(tabId: number, url: string | undefined) {
   try {
+    if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) {
+      await chrome.action.setBadgeText({ tabId, text: '' })
+      return
+    }
+
     const { data: page } = await supabase.from('pages').select('id').eq('url', url).maybeSingle()
 
     if (!page) {
@@ -87,7 +95,7 @@ async function updateBadgeForTab(tabId: number, url: string | undefined) {
     await chrome.action.setBadgeBackgroundColor({ tabId, color: '#FFA500' })
     await chrome.action.setBadgeText({ tabId, text: 'NOTE' })
   } catch (err) {
-    console.error('Failed to update badge', err)
+    logBadgeError(err)
   }
 }
 
@@ -101,6 +109,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   void chrome.tabs.get(tabId).then((tab) => updateBadgeForTab(tabId, tab.url ?? tab.pendingUrl))
+    .catch(logBadgeError)
 })
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
@@ -119,5 +128,5 @@ chrome.runtime.onMessage.addListener((message: { type?: string }) => {
     if (tab?.id !== undefined) {
       void updateBadgeForTab(tab.id, tab.url ?? tab.pendingUrl)
     }
-  })
+  }).catch(logBadgeError)
 })

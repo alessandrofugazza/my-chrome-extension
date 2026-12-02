@@ -45,12 +45,12 @@ function captureReadingLocation(): ReadingLocation {
 function goToReadingLocation(location: ReadingLocation): void {
   if (!document.body) throw new Error('The page is not ready yet.')
   const { text, nodes } = getDocumentText()
-  const start = findReadingLocation(text, location)
-  if (start === null) {
+  const match = findReadingLocation(text, location)
+  if (match.status !== 'found') {
     throw new Error('The saved text could not be found uniquely. The page may have changed.')
   }
 
-  const end = start + location.quote.length
+  const { start, end } = match
   let offset = 0
   let startNode: Text | undefined
   let endNode: Text | undefined
@@ -115,11 +115,11 @@ if (!window.readingLocationListenerInstalled) {
       } else if (message.type === 'find-reading-location') {
         if (!document.body) throw new Error('The embedded frame is not ready yet.')
         const { text } = getDocumentText()
-        const found = findReadingLocation(text, message.location) !== null
-        if (!found && text.includes(message.location.quote)) {
+        const match = findReadingLocation(text, message.location)
+        if (match.status === 'ambiguous') {
           throw new Error('The saved text is ambiguous in an embedded frame.')
         }
-        sendResponse({ found, frameUrl: window.location.href })
+        sendResponse({ found: match.status === 'found', frameUrl: window.location.href })
       } else {
         goToReadingLocation(message.location)
         sendResponse({ ok: true })

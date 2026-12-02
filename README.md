@@ -70,7 +70,9 @@ location using the red trash icon. Each user has one location per exact URL;
 saving again replaces it.
 Locations sync through Supabase and are private to the signed-in user. Chrome
 notifications report whether saving succeeded. **Go to text** highlights the
-saved passage until the page reloads.
+saved passage until the page reloads. If a selection longer than 200 characters
+changes after its first 200 characters, the extension can still return to and
+highlight that beginning when it is unique on the page.
 
 The URL must match exactly, including its query and fragment. Selections in
 inputs, editable fields, shadow roots, and Chrome's internal pages are not

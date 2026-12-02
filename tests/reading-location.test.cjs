@@ -13,11 +13,13 @@ const { findReadingLocation } = sandbox.exports
 
 test('finds a passage even when surrounding text changes', () => {
   const text = 'An updated introduction. The saved passage follows.'
-  assert.equal(findReadingLocation(text, {
+  const match = findReadingLocation(text, {
     quote: 'The saved passage',
     prefix: 'Old introduction. ',
     suffix: ' follows.',
-  }), text.indexOf('The saved passage'))
+  })
+  assert.equal(match.start, text.indexOf('The saved passage'))
+  assert.equal(match.end, match.start + 'The saved passage'.length)
 })
 
 test('uses surrounding text to choose between repeated passages', () => {
@@ -26,17 +28,46 @@ test('uses surrounding text to choose between repeated passages', () => {
     quote: 'repeated text',
     prefix: 'Second: ',
     suffix: '.',
-  }), text.lastIndexOf('repeated text'))
+  }).start, text.lastIndexOf('repeated text'))
 })
 
 test('does not navigate to a missing or ambiguous passage', () => {
   assert.equal(findReadingLocation('the page changed', {
     quote: 'missing', prefix: '', suffix: '',
-  }), null)
+  }).status, 'missing')
   assert.equal(findReadingLocation('same same', {
     quote: 'same', prefix: '', suffix: '',
-  }), null)
+  }).status, 'ambiguous')
   assert.equal(findReadingLocation('anything', {
     quote: '', prefix: '', suffix: '',
-  }), null)
+  }).status, 'missing')
+})
+
+test('finds the start of a long selection when its remainder changes', () => {
+  const anchor = 'A unique passage '.repeat(12)
+  const text = `Before ${anchor}changed ending`
+  const location = { quote: `${anchor}old ending`, prefix: '', suffix: '' }
+  const match = findReadingLocation(text, location)
+  assert.equal(match.status, 'found')
+  assert.equal(match.start, 7)
+  assert.equal(match.end, 207)
+})
+
+test('prefers the full selection when its beginning occurs more than once', () => {
+  const anchor = 'A unique passage '.repeat(12)
+  const quote = `${anchor}original ending`
+  const text = `${anchor}other ending ${quote}`
+  const match = findReadingLocation(text, { quote, prefix: '', suffix: '' })
+  assert.equal(match.start, text.lastIndexOf(quote))
+  assert.equal(match.end, text.length)
+})
+
+test('does not use a partial anchor when it is repeated or the quote is short', () => {
+  const anchor = 'A unique passage '.repeat(12)
+  assert.equal(findReadingLocation(`${anchor}new ${anchor}new`, {
+    quote: `${anchor}old`, prefix: '', suffix: '',
+  }).status, 'ambiguous')
+  assert.equal(findReadingLocation('short changed', {
+    quote: 'short original', prefix: '', suffix: '',
+  }).status, 'missing')
 })

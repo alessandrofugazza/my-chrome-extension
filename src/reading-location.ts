@@ -4,8 +4,14 @@ export type ReadingLocation = {
   suffix: string
 }
 
-export function findReadingLocation(text: string, location: ReadingLocation): number | null {
-  if (!location.quote) return null
+type ReadingMatch =
+  | { status: 'found'; start: number; end: number }
+  | { status: 'missing' | 'ambiguous' }
+
+const FALLBACK_ANCHOR_LENGTH = 200
+
+export function findReadingLocation(text: string, location: ReadingLocation): ReadingMatch {
+  if (!location.quote) return { status: 'missing' }
 
   let bestIndex: number | null = null
   let bestScore = -1
@@ -34,5 +40,20 @@ export function findReadingLocation(text: string, location: ReadingLocation): nu
     index = text.indexOf(location.quote, index + 1)
   }
 
-  return ambiguous ? null : bestIndex
+  if (bestIndex !== null) {
+    return ambiguous
+      ? { status: 'ambiguous' }
+      : { status: 'found', start: bestIndex, end: bestIndex + location.quote.length }
+  }
+
+  if (location.quote.length > FALLBACK_ANCHOR_LENGTH) {
+    const anchor = location.quote.slice(0, FALLBACK_ANCHOR_LENGTH)
+    const start = text.indexOf(anchor)
+    if (start !== -1) {
+      return text.indexOf(anchor, start + 1) === -1
+        ? { status: 'found', start, end: start + anchor.length }
+        : { status: 'ambiguous' }
+    }
+  }
+  return { status: 'missing' }
 }

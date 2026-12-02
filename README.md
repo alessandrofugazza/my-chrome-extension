@@ -26,6 +26,8 @@ Setup:
 3. Use **Save windows** or **Restore windows** on the options page. Saving
    replaces `chrome-window-host\windows.json`; restoring opens additional windows
    and does not close existing ones. You do not need to sign in.
+   If saved window bounds are incompatible with the current screen layout,
+   Chrome chooses a default position and size for those windows.
 
 Chrome's window-name controls must currently be in English. During save and
 restore the helper briefly focuses windows and opens Chrome's naming dialog;

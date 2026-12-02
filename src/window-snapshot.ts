@@ -167,18 +167,26 @@ function validateSnapshot(value: unknown): asserts value is Snapshot {
   }
 }
 
-export async function restoreWindowSnapshot(): Promise<{ windows: number; tabs: number }> {
+export async function restoreWindowSnapshot(): Promise<{ windows: number; tabs: number; repositioned: number }> {
   const response = await nativeMessage({ action: 'load' })
   const snapshot = response.snapshot
   validateSnapshot(snapshot)
   let created = 0
+  let repositioned = 0
   try {
     for (const window of snapshot.windows) {
       const first = window.tabs[0]
-      const createdWindow = await chrome.windows.create({
-        url: first.url, focused: true, type: 'normal',
-        left: window.left, top: window.top, width: window.width, height: window.height,
-      })
+      const options: chrome.windows.CreateData = { url: first.url, focused: true, type: 'normal' }
+      let createdWindow: chrome.windows.Window | undefined
+      try {
+        createdWindow = await chrome.windows.create({
+          ...options, left: window.left, top: window.top, width: window.width, height: window.height,
+        })
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'Invalid value for bounds. Bounds must be at least 50% within visible screen space.') throw error
+        createdWindow = await chrome.windows.create(options)
+        repositioned++
+      }
       if (createdWindow?.id === undefined || createdWindow.tabs?.[0]?.id === undefined) throw new Error('Chrome did not return the new window and tab.')
       created++
       const windowId = createdWindow.id
@@ -201,7 +209,8 @@ export async function restoreWindowSnapshot(): Promise<{ windows: number; tabs: 
     }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    throw new Error(`Restore stopped after creating ${created} window(s). Existing windows were not closed. ${detail}`)
+    const positionInfo = repositioned ? ` ${repositioned} window(s) used default screen positions.` : ''
+    throw new Error(`Restore stopped after creating ${created} window(s). Existing windows were not closed.${positionInfo} ${detail}`)
   }
-  return { windows: snapshot.windows.length, tabs: snapshot.windows.reduce((total, window) => total + window.tabs.length, 0) }
+  return { windows: snapshot.windows.length, tabs: snapshot.windows.reduce((total, window) => total + window.tabs.length, 0), repositioned }
 }

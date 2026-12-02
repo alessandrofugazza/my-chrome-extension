@@ -29,7 +29,10 @@ export default function WindowSnapshots() {
     setSuccess(null)
     try {
       const result = await restoreWindowSnapshot()
-      setSuccess(`Restored ${result.windows} windows and ${result.tabs} tabs.`)
+      const positionInfo = result.repositioned
+        ? ` ${result.repositioned} window(s) used default positions because their saved bounds were outside the visible screen.`
+        : ''
+      setSuccess(`Restored ${result.windows} windows and ${result.tabs} tabs.${positionInfo}`)
     } catch (err) {
       setError(`Could not restore windows: ${err instanceof Error ? err.message : String(err)}`)
     } finally {

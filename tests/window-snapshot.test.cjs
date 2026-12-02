@@ -13,6 +13,7 @@ function harness(initialWindows) {
   const listeners = new Set()
   const nativeCalls = []
   const createdWindows = []
+  const createAttempts = []
   const createdTabs = []
   const updatedTabs = []
   const updatedWindows = []
@@ -21,6 +22,7 @@ function harness(initialWindows) {
   let nextId = 100
   let windows = initialWindows
   let failTab = false
+  let createError
   const dispatch = (message, sender) => {
     let response
     for (const listener of listeners) listener(message, sender, (value) => { response = value })
@@ -40,6 +42,11 @@ function harness(initialWindows) {
     windows: {
       getAll: async () => windows,
       create: async (properties) => {
+        createAttempts.push(properties)
+        if (createError) {
+          const error = createError(properties)
+          if (error) throw new Error(error)
+        }
         const id = nextId++
         const tabId = nextId++
         createdWindows.push({ id, ...properties })
@@ -79,11 +86,12 @@ function harness(initialWindows) {
   const sandbox = { exports: {}, chrome, crypto: webcrypto, URL, TextEncoder, setTimeout, clearTimeout, Error, Date }
   vm.runInNewContext(compiled, sandbox)
   return {
-    ...sandbox.exports, nativeCalls, createdWindows, createdTabs, updatedTabs, updatedWindows, groups,
+    ...sandbox.exports, nativeCalls, createdWindows, createAttempts, createdTabs, updatedTabs, updatedWindows, groups,
     snapshot: () => saved,
     setSnapshot: (value) => { saved = value },
     setWindows: (value) => { windows = value },
     failTabs: () => { failTab = true },
+    failCreate: (failure) => { createError = failure },
   }
 }
 
@@ -112,10 +120,36 @@ test('saves and restores normal windows, names, tabs and groups without incognit
   const restored = await h.restoreWindowSnapshot()
   assert.equal(restored.windows, 1)
   assert.equal(restored.tabs, 2)
+  assert.equal(restored.repositioned, 0)
   assert.equal(h.createdWindows[0].url, 'https://example.com/')
   assert.equal(h.createdTabs[0].url, 'https://example.org/')
   assert.equal(h.updatedTabs.some((tab) => tab.pinned), true)
   assert.equal(h.groups[1].title, 'Work')
+})
+
+test('restores a window using default bounds when its saved screen position is invalid', async () => {
+  const h = harness([normal])
+  await h.saveWindowSnapshot()
+  h.failCreate((options) => options.left !== undefined
+    ? 'Invalid value for bounds. Bounds must be at least 50% within visible screen space.'
+    : null)
+  const restored = await h.restoreWindowSnapshot()
+  assert.equal(restored.repositioned, 1)
+  assert.equal(restored.tabs, 2)
+  assert.equal(h.createAttempts.length, 2)
+  assert.equal(h.createAttempts[0].left, 10)
+  assert.equal('left' in h.createAttempts[1], false)
+  assert.equal('width' in h.createAttempts[1], false)
+  assert.equal(h.createdWindows.length, 1)
+  assert.equal(h.groups[1].title, 'Work')
+})
+
+test('does not retry unrelated window creation failures', async () => {
+  const h = harness([normal])
+  await h.saveWindowSnapshot()
+  h.failCreate(() => 'Cannot open this URL')
+  await assert.rejects(h.restoreWindowSnapshot(), /creating 0 window.*Cannot open this URL/)
+  assert.equal(h.createAttempts.length, 1)
 })
 
 test('does not overwrite a snapshot when windows change during capture', async () => {

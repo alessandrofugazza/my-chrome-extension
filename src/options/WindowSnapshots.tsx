@@ -32,7 +32,13 @@ export default function WindowSnapshots() {
       const positionInfo = result.repositioned
         ? ` ${result.repositioned} window(s) used default positions because their saved bounds were outside the visible screen.`
         : ''
-      setSuccess(`Restored ${result.windows} windows and ${result.tabs} tabs.${positionInfo}`)
+      const summary = `Restored ${result.windows} windows and ${result.tabs} tabs.${positionInfo}`
+      if (result.nameFailures.length) {
+        const failures = result.nameFailures.map((failure) => `#${failure.index} "${failure.name}": ${failure.error}`).join('; ')
+        setError(`${summary} Could not name these windows; name them manually using Chrome's More tools > Name window: ${failures}`)
+      } else {
+        setSuccess(summary)
+      }
     } catch (err) {
       setError(`Could not restore windows: ${err instanceof Error ? err.message : String(err)}`)
     } finally {

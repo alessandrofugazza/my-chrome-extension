@@ -18,11 +18,13 @@ function harness(initialWindows) {
   const updatedTabs = []
   const updatedWindows = []
   const groups = []
+  const events = []
   let saved
   let nextId = 100
   let windows = initialWindows
   let failTab = false
   let createError
+  let nameError
   const dispatch = (message, sender) => {
     let response
     for (const listener of listeners) listener(message, sender, (value) => { response = value })
@@ -61,9 +63,12 @@ function harness(initialWindows) {
           const token = new URL(properties.url).searchParams.get('token')
           setImmediate(() => {
             const ready = dispatch({ type: 'window-bridge-ready', token }, sender)
+            if (ready.request.action === 'set-name') events.push(`name:${ready.request.name}`)
             const result = ready.request.action === 'get-name'
               ? { name: `Window ${properties.windowId}` }
-              : { name: ready.request.name }
+              : nameError?.(ready.request.name)
+                ? { error: nameError(ready.request.name) }
+                : { name: ready.request.name }
             dispatch({ type: 'window-bridge-complete', token, result }, sender)
           })
           return { id: nextId++ }
@@ -74,7 +79,10 @@ function harness(initialWindows) {
         return tab
       },
       remove: async () => {},
-      update: async (id, properties) => { updatedTabs.push({ id, ...properties }) },
+      update: async (id, properties) => {
+        if (properties.url) events.push(`navigate:${properties.url}`)
+        updatedTabs.push({ id, ...properties })
+      },
       group: async (properties) => { groups.push(properties); return 42 },
     },
     tabGroups: {
@@ -86,12 +94,13 @@ function harness(initialWindows) {
   const sandbox = { exports: {}, chrome, crypto: webcrypto, URL, TextEncoder, setTimeout, clearTimeout, Error, Date }
   vm.runInNewContext(compiled, sandbox)
   return {
-    ...sandbox.exports, nativeCalls, createdWindows, createAttempts, createdTabs, updatedTabs, updatedWindows, groups,
+    ...sandbox.exports, nativeCalls, createdWindows, createAttempts, createdTabs, updatedTabs, updatedWindows, groups, events,
     snapshot: () => saved,
     setSnapshot: (value) => { saved = value },
     setWindows: (value) => { windows = value },
     failTabs: () => { failTab = true },
     failCreate: (failure) => { createError = failure },
+    failName: (failure) => { nameError = failure },
   }
 }
 
@@ -121,10 +130,34 @@ test('saves and restores normal windows, names, tabs and groups without incognit
   assert.equal(restored.windows, 1)
   assert.equal(restored.tabs, 2)
   assert.equal(restored.repositioned, 0)
-  assert.equal(h.createdWindows[0].url, 'https://example.com/')
+  assert.equal(h.createdWindows[0].url, 'about:blank')
+  assert.equal(h.updatedTabs.some((tab) => tab.url === 'https://example.com/'), true)
   assert.equal(h.createdTabs[0].url, 'https://example.org/')
   assert.equal(h.updatedTabs.some((tab) => tab.pinned), true)
   assert.equal(h.groups[1].title, 'Work')
+})
+
+test('names all blank windows before opening pages and continues after naming errors', async () => {
+  const h = harness([normal, { ...normal, id: 2 }])
+  await h.saveWindowSnapshot()
+  h.failName((name) => name === 'Window 1' ? 'Menu blocked by a dialog' : null)
+  const restored = await h.restoreWindowSnapshot()
+  assert.equal(restored.windows, 2)
+  assert.equal(restored.tabs, 4)
+  assert.equal(restored.nameFailures.length, 1)
+  assert.equal(restored.nameFailures[0].index, 1)
+  assert.equal(restored.nameFailures[0].name, 'Window 1')
+  assert.match(restored.nameFailures[0].error, /Menu blocked/)
+  assert.deepEqual(h.events, ['name:Window 1', 'name:Window 2', 'navigate:https://example.com/', 'navigate:https://example.com/'])
+  assert.equal(h.createdTabs.length, 2)
+})
+
+test('includes earlier naming errors if a later tab fails', async () => {
+  const h = harness([normal])
+  await h.saveWindowSnapshot()
+  h.failName(() => 'Menu blocked')
+  h.failTabs()
+  await assert.rejects(h.restoreWindowSnapshot(), /naming failures: #1 "Window 1": Menu blocked.*Navigation rejected/)
 })
 
 test('restores a window using default bounds when its saved screen position is invalid', async () => {

@@ -167,16 +167,19 @@ function validateSnapshot(value: unknown): asserts value is Snapshot {
   }
 }
 
-export async function restoreWindowSnapshot(): Promise<{ windows: number; tabs: number; repositioned: number }> {
+type WindowNameFailure = { index: number; name: string; error: string }
+
+export async function restoreWindowSnapshot(): Promise<{ windows: number; tabs: number; repositioned: number; nameFailures: WindowNameFailure[] }> {
   const response = await nativeMessage({ action: 'load' })
   const snapshot = response.snapshot
   validateSnapshot(snapshot)
   let created = 0
   let repositioned = 0
+  const nameFailures: WindowNameFailure[] = []
+  const createdWindows: { window: SnapshotWindow; windowId: number; firstTabId: number }[] = []
   try {
-    for (const window of snapshot.windows) {
-      const first = window.tabs[0]
-      const options: chrome.windows.CreateData = { url: first.url, focused: true, type: 'normal' }
+    for (const [index, window] of snapshot.windows.entries()) {
+      const options: chrome.windows.CreateData = { url: 'about:blank', focused: true, type: 'normal' }
       let createdWindow: chrome.windows.Window | undefined
       try {
         createdWindow = await chrome.windows.create({
@@ -190,7 +193,21 @@ export async function restoreWindowSnapshot(): Promise<{ windows: number; tabs: 
       if (createdWindow?.id === undefined || createdWindow.tabs?.[0]?.id === undefined) throw new Error('Chrome did not return the new window and tab.')
       created++
       const windowId = createdWindow.id
-      const ids = [createdWindow.tabs[0].id]
+      const firstTabId = createdWindow.tabs[0].id
+      createdWindows.push({ window, windowId, firstTabId })
+      if (window.name) {
+        try {
+          await windowName(windowId, { action: 'set-name', name: window.name })
+        } catch (error) {
+          nameFailures.push({ index: index + 1, name: window.name, error: error instanceof Error ? error.message : String(error) })
+        }
+      }
+    }
+
+    for (const { window, windowId, firstTabId } of createdWindows) {
+      const first = window.tabs[0]
+      const ids = [firstTabId]
+      await chrome.tabs.update(firstTabId, { url: first.url })
       if (first.pinned) await chrome.tabs.update(ids[0], { pinned: true })
       for (const tab of window.tabs.slice(1)) {
         const createdTab = await chrome.tabs.create({ windowId, url: tab.url, active: false, pinned: tab.pinned })
@@ -204,13 +221,13 @@ export async function restoreWindowSnapshot(): Promise<{ windows: number; tabs: 
         await chrome.tabGroups.update(groupId, group)
       }
       await chrome.tabs.update(ids[window.tabs.findIndex((tab) => tab.active)], { active: true })
-      if (window.name) await windowName(windowId, { action: 'set-name', name: window.name })
       if (window.state !== 'normal') await chrome.windows.update(windowId, { state: window.state })
     }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     const positionInfo = repositioned ? ` ${repositioned} window(s) used default screen positions.` : ''
-    throw new Error(`Restore stopped after creating ${created} window(s). Existing windows were not closed.${positionInfo} ${detail}`)
+    const nameInfo = nameFailures.length ? ` Window naming failures: ${nameFailures.map((failure) => `#${failure.index} "${failure.name}": ${failure.error}`).join('; ')}.` : ''
+    throw new Error(`Restore stopped after creating ${created} window(s); some tabs may not have opened. Existing windows were not closed.${positionInfo}${nameInfo} ${detail}`)
   }
-  return { windows: snapshot.windows.length, tabs: snapshot.windows.reduce((total, window) => total + window.tabs.length, 0), repositioned }
+  return { windows: snapshot.windows.length, tabs: snapshot.windows.reduce((total, window) => total + window.tabs.length, 0), repositioned, nameFailures }
 }

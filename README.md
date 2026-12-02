@@ -32,6 +32,9 @@ Setup:
 Chrome's window-name controls must currently be in English. During save and
 restore the helper briefly focuses windows and opens Chrome's naming dialog;
 close other dialogs and avoid changing the windows until the operation finishes.
+Windows are named before saved pages are opened to reduce interference from
+page prompts. If a name cannot be set, restoration continues and reports which
+windows need to be named manually.
 If a window or tab cannot be restored, the error reports that restoration
 stopped; windows already opened are left in place. Chrome may restrict some
 special URLs. This is not a full browser session backup: form contents, tab

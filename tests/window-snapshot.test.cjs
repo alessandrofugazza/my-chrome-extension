@@ -18,6 +18,7 @@ function harness(initialWindows) {
   const updatedTabs = []
   const updatedWindows = []
   const groups = []
+  const tabWindows = new Map()
   const events = []
   let saved
   let nextId = 100
@@ -25,6 +26,7 @@ function harness(initialWindows) {
   let failTab = false
   let createError
   let nameError
+  let currentWindowId
   const dispatch = (message, sender) => {
     let response
     for (const listener of listeners) listener(message, sender, (value) => { response = value })
@@ -51,6 +53,8 @@ function harness(initialWindows) {
         }
         const id = nextId++
         const tabId = nextId++
+        currentWindowId = id
+        tabWindows.set(tabId, id)
         createdWindows.push({ id, ...properties })
         return { id, tabs: [{ id: tabId }] }
       },
@@ -76,6 +80,7 @@ function harness(initialWindows) {
         if (failTab) throw new Error('Navigation rejected')
         const tab = { id: nextId++, ...properties }
         createdTabs.push(tab)
+        tabWindows.set(tab.id, properties.windowId)
         return tab
       },
       remove: async () => {},
@@ -83,7 +88,12 @@ function harness(initialWindows) {
         if (properties.url) events.push(`navigate:${properties.url}`)
         updatedTabs.push({ id, ...properties })
       },
-      group: async (properties) => { groups.push(properties); return 42 },
+      group: async (properties) => {
+        groups.push(properties)
+        const destination = properties.createProperties?.windowId ?? currentWindowId
+        for (const id of properties.tabIds) tabWindows.set(id, destination)
+        return 42
+      },
     },
     tabGroups: {
       TAB_GROUP_ID_NONE: -1,
@@ -94,7 +104,7 @@ function harness(initialWindows) {
   const sandbox = { exports: {}, chrome, crypto: webcrypto, URL, TextEncoder, setTimeout, clearTimeout, Error, Date }
   vm.runInNewContext(compiled, sandbox)
   return {
-    ...sandbox.exports, nativeCalls, createdWindows, createAttempts, createdTabs, updatedTabs, updatedWindows, groups, events,
+    ...sandbox.exports, nativeCalls, createdWindows, createAttempts, createdTabs, updatedTabs, updatedWindows, groups, events, tabWindows,
     snapshot: () => saved,
     setSnapshot: (value) => { saved = value },
     setWindows: (value) => { windows = value },
@@ -135,6 +145,21 @@ test('saves and restores normal windows, names, tabs and groups without incognit
   assert.equal(h.createdTabs[0].url, 'https://example.org/')
   assert.equal(h.updatedTabs.some((tab) => tab.pinned), true)
   assert.equal(h.groups[1].title, 'Work')
+})
+
+test('restores tab groups in their own windows rather than the focused window', async () => {
+  const h = harness([normal, { ...normal, id: 2 }])
+  await h.saveWindowSnapshot()
+  await h.restoreWindowSnapshot()
+  assert.equal(h.createdWindows.length, 2)
+  assert.equal(h.createdTabs.length, 2)
+  for (let i = 0; i < 2; i++) {
+    const windowId = h.createdWindows[i].id
+    const tabId = h.createdTabs[i].id
+    assert.equal(h.groups[i * 2].createProperties.windowId, windowId)
+    assert.equal(h.groups[i * 2].tabIds[0], tabId)
+    assert.equal(h.tabWindows.get(tabId), windowId)
+  }
 })
 
 test('names all blank windows before opening pages and continues after naming errors', async () => {

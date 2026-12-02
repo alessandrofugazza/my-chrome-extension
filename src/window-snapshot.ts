@@ -217,7 +217,10 @@ export async function restoreWindowSnapshot(): Promise<{ windows: number; tabs: 
       for (const [index, group] of window.groups.entries()) {
         const groupTabs = ids.filter((_, tabIndex) => window.tabs[tabIndex].group === index)
         if (!groupTabs.length) throw new Error('A saved tab group has no tabs.')
-        const groupId = await chrome.tabs.group({ tabIds: [groupTabs[0], ...groupTabs.slice(1)] })
+        const groupId = await chrome.tabs.group({
+          tabIds: [groupTabs[0], ...groupTabs.slice(1)],
+          createProperties: { windowId },
+        })
         await chrome.tabGroups.update(groupId, group)
       }
       await chrome.tabs.update(ids[window.tabs.findIndex((tab) => tab.active)], { active: true })

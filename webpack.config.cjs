@@ -15,6 +15,7 @@ module.exports = {
     background: './src/background.ts',
     content: './src/content.ts',
     'reading-content': './src/reading-content.ts',
+    'window-bridge': './src/window-bridge.ts',
   },
 
   output: {
@@ -60,6 +61,11 @@ module.exports = {
       template: './src/options/index.html',
       filename: 'options.html',
       chunks: ['options'],
+    }),
+    new HtmlWebpackPlugin({
+    template: './src/window-bridge.html',
+    filename: 'window-bridge.html',
+    chunks: ['window-bridge'],
     }),
 
     new CopyWebpackPlugin({

@@ -34,6 +34,7 @@ import NoteAltIcon from '@mui/icons-material/NoteAlt'
 import { supabase } from '../supabase'
 import { login, logout } from '../auth'
 import { notifyOperation } from '../operation-notification'
+import WindowSnapshots from './WindowSnapshots'
 
 type PageNote = {
   id: number
@@ -258,44 +259,47 @@ export default function App() {
       <>
         <CssBaseline />
         <Container maxWidth="sm" sx={{ py: 6 }}>
-          <Paper elevation={3} sx={{ p: 4, borderRadius: 3 }}>
-            <Typography variant="h4" component="h1" gutterBottom sx={{ fontWeight: 700 }}>
-              Sign in
-            </Typography>
-            <Typography color="text.secondary" sx={{ mb: 3 }}>
-              Sign in to manage your page notes.
-            </Typography>
+          <Stack spacing={3}>
+            <WindowSnapshots />
+            <Paper elevation={3} sx={{ p: 4, borderRadius: 3 }}>
+              <Typography variant="h4" component="h1" gutterBottom sx={{ fontWeight: 700 }}>
+                Sign in
+              </Typography>
+              <Typography color="text.secondary" sx={{ mb: 3 }}>
+                Sign in to manage your page notes.
+              </Typography>
 
-            {authError && (
-              <Alert severity="error" sx={{ mb: 3 }}>
-                {authError}
-              </Alert>
-            )}
+              {authError && (
+                <Alert severity="error" sx={{ mb: 3 }}>
+                  {authError}
+                </Alert>
+              )}
 
-            <Box component="form" onSubmit={handleLogin}>
-              <Stack spacing={2}>
-                <TextField
-                  type="email"
-                  label="Email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  fullWidth
-                />
-                <TextField
-                  type="password"
-                  label="Password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  fullWidth
-                />
-                <Button type="submit" variant="contained" size="large" fullWidth>
-                  Log in
-                </Button>
-              </Stack>
-            </Box>
-          </Paper>
+              <Box component="form" onSubmit={handleLogin}>
+                <Stack spacing={2}>
+                  <TextField
+                    type="email"
+                    label="Email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    fullWidth
+                  />
+                  <TextField
+                    type="password"
+                    label="Password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    fullWidth
+                  />
+                  <Button type="submit" variant="contained" size="large" fullWidth>
+                    Log in
+                  </Button>
+                </Stack>
+              </Box>
+            </Paper>
+          </Stack>
         </Container>
       </>
     )
@@ -325,6 +329,7 @@ export default function App() {
       <CssBaseline />
       <Container maxWidth="md" sx={{ py: 4 }}>
         <Stack spacing={3}>
+          <WindowSnapshots />
           {/* Header Card */}
           <Paper elevation={2} sx={{ p: 3, borderRadius: 3 }}>
             <Stack

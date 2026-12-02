@@ -1,5 +1,41 @@
 # my-chrome-extension
 
+## Chrome window snapshots (Windows)
+
+The options page can save or restore one local snapshot for the current Chrome
+profile. It saves normal windows' Chrome **Name window** names, window state and
+position, tab URLs and order, active and pinned tabs, and tab group names, colors
+and collapsed state. Incognito windows are never saved. The snapshot is a
+plaintext JSON file containing URLs, not a cloud backup.
+
+Setup:
+
+1. Build with `npm run build`, load or reload the `dist` extension in
+   `chrome://extensions`, and accept the additional permissions.
+2. Copy the extension ID from `chrome://extensions` and run, using your chosen
+   Windows Python interpreter:
+
+   ```powershell
+   python .\chrome-window-host\register.py YOUR_EXTENSION_ID
+   ```
+
+   The helper uses only Python's standard library and Windows PowerShell UI
+   Automation. Registration writes a Chrome native-messaging entry under
+   `HKEY_CURRENT_USER`. If you move the helper folder, change Python
+   environments, or change the extension ID, run registration again.
+3. Use **Save windows** or **Restore windows** on the options page. Saving
+   replaces `chrome-window-host\windows.json`; restoring opens additional windows
+   and does not close existing ones. You do not need to sign in.
+
+Chrome's window-name controls must currently be in English. During save and
+restore the helper briefly focuses windows and opens Chrome's naming dialog;
+close other dialogs and avoid changing the windows until the operation finishes.
+If a window or tab cannot be restored, the error reports that restoration
+stopped; windows already opened are left in place. Chrome may restrict some
+special URLs. This is not a full browser session backup: form contents, tab
+history, shared-group membership and other in-page state are not preserved.
+The helper folder is standalone, but moving it requires registering it again.
+
 ## Page notes
 
 Use the popup to add, edit, or delete notes and to mark the current page as

@@ -56,6 +56,7 @@ function createOptions() {
       if (name === '../supabase') return { supabase }
       if (name === '../auth') return {}
       if (name === '../operation-notification') return { notifyOperation: (message, outcome) => { messages.push(message); outcomes.push(outcome) } }
+      if (name === './WindowSnapshots') return { __esModule: true, default: 'WindowSnapshots' }
       throw new Error(`Unexpected import: ${name}`)
     },
   }

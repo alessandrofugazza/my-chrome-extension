@@ -1,0 +1,153 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+const ts = require('typescript')
+const { webcrypto } = require('node:crypto')
+
+const source = fs.readFileSync(path.join(__dirname, '../src/window-snapshot.ts'), 'utf8')
+const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
+
+function harness(initialWindows) {
+  const listeners = new Set()
+  const nativeCalls = []
+  const createdWindows = []
+  const createdTabs = []
+  const updatedTabs = []
+  const updatedWindows = []
+  const groups = []
+  let saved
+  let nextId = 100
+  let windows = initialWindows
+  let failTab = false
+  const dispatch = (message, sender) => {
+    let response
+    for (const listener of listeners) listener(message, sender, (value) => { response = value })
+    return response
+  }
+  const chrome = {
+    runtime: {
+      getURL: (file) => `chrome-extension://test/${file}`,
+      onMessage: { addListener: (listener) => listeners.add(listener), removeListener: (listener) => listeners.delete(listener) },
+      sendNativeMessage: async (_host, message) => {
+        nativeCalls.push(message.action)
+        if (message.action === 'save') { saved = message.snapshot; return { path: 'windows.json' } }
+        if (message.action === 'load') return { snapshot: saved }
+        throw new Error('Unexpected native call')
+      },
+    },
+    windows: {
+      getAll: async () => windows,
+      create: async (properties) => {
+        const id = nextId++
+        const tabId = nextId++
+        createdWindows.push({ id, ...properties })
+        return { id, tabs: [{ id: tabId }] }
+      },
+      update: async (id, properties) => { updatedWindows.push({ id, ...properties }) },
+    },
+    tabs: {
+      create: async (properties) => {
+        if (properties.url.startsWith('chrome-extension://test/window-bridge.html?')) {
+          const sender = { url: properties.url, tab: { windowId: properties.windowId } }
+          const token = new URL(properties.url).searchParams.get('token')
+          setImmediate(() => {
+            const ready = dispatch({ type: 'window-bridge-ready', token }, sender)
+            const result = ready.request.action === 'get-name'
+              ? { name: `Window ${properties.windowId}` }
+              : { name: ready.request.name }
+            dispatch({ type: 'window-bridge-complete', token, result }, sender)
+          })
+          return { id: nextId++ }
+        }
+        if (failTab) throw new Error('Navigation rejected')
+        const tab = { id: nextId++, ...properties }
+        createdTabs.push(tab)
+        return tab
+      },
+      remove: async () => {},
+      update: async (id, properties) => { updatedTabs.push({ id, ...properties }) },
+      group: async (properties) => { groups.push(properties); return 42 },
+    },
+    tabGroups: {
+      TAB_GROUP_ID_NONE: -1,
+      get: async () => ({ title: 'Work', color: 'blue', collapsed: false }),
+      update: async (_id, properties) => { groups.push(properties) },
+    },
+  }
+  const sandbox = { exports: {}, chrome, crypto: webcrypto, URL, TextEncoder, setTimeout, clearTimeout, Error, Date }
+  vm.runInNewContext(compiled, sandbox)
+  return {
+    ...sandbox.exports, nativeCalls, createdWindows, createdTabs, updatedTabs, updatedWindows, groups,
+    snapshot: () => saved,
+    setSnapshot: (value) => { saved = value },
+    setWindows: (value) => { windows = value },
+    failTabs: () => { failTab = true },
+  }
+}
+
+const normal = {
+  id: 1, incognito: false, state: 'normal', left: 10, top: 20, width: 900, height: 700,
+  tabs: [
+    { id: 11, url: 'https://example.com/', pinned: true, active: true, groupId: -1 },
+    { id: 12, url: 'https://example.org/', pinned: false, active: false, groupId: 7 },
+  ],
+}
+const incognito = {
+  id: 2, incognito: true, state: 'normal',
+  tabs: [{ id: 21, url: 'https://private.example/', pinned: false, active: true, groupId: -1 }],
+}
+
+test('saves and restores normal windows, names, tabs and groups without incognito data', async () => {
+  const h = harness([normal, incognito])
+  const saved = await h.saveWindowSnapshot()
+  assert.equal(saved.windows, 1)
+  assert.equal(saved.tabs, 2)
+  const snapshot = h.snapshot()
+  assert.equal(snapshot.windows[0].name, 'Window 1')
+  assert.equal(snapshot.windows[0].groups[0].title, 'Work')
+  assert.equal(JSON.stringify(snapshot).includes('private.example'), false)
+
+  const restored = await h.restoreWindowSnapshot()
+  assert.equal(restored.windows, 1)
+  assert.equal(restored.tabs, 2)
+  assert.equal(h.createdWindows[0].url, 'https://example.com/')
+  assert.equal(h.createdTabs[0].url, 'https://example.org/')
+  assert.equal(h.updatedTabs.some((tab) => tab.pinned), true)
+  assert.equal(h.groups[1].title, 'Work')
+})
+
+test('does not overwrite a snapshot when windows change during capture', async () => {
+  const h = harness([normal])
+  const old = { preserved: true }
+  h.setSnapshot(old)
+  const pending = h.saveWindowSnapshot()
+  h.setWindows([{ ...normal, tabs: [normal.tabs[0]] }])
+  await assert.rejects(pending, /changed while saving/)
+  assert.equal(h.snapshot(), old)
+  assert.equal(h.nativeCalls.includes('save'), false)
+})
+
+test('preserves minimized state and restores the original focused window', async () => {
+  const focused = { ...normal, focused: true }
+  const minimized = { ...normal, id: 3, focused: false, state: 'minimized', tabs: [{ ...normal.tabs[0], id: 31 }] }
+  const h = harness([focused, minimized])
+  await h.saveWindowSnapshot()
+  assert.equal(h.snapshot().windows[1].state, 'minimized')
+  assert.equal(h.updatedWindows.some((window) => window.id === 3 && window.state === 'minimized'), true)
+  assert.equal(h.updatedWindows.at(-1).id, 1)
+  assert.equal(h.updatedWindows.at(-1).focused, true)
+})
+
+test('rejects invalid snapshots before opening windows and reports partial restore failures', async () => {
+  const h = harness([normal])
+  h.setSnapshot({ version: 1, savedAt: '', windows: [{ tabs: [] }] })
+  await assert.rejects(h.restoreWindowSnapshot(), /invalid/)
+  assert.equal(h.createdWindows.length, 0)
+
+  await h.saveWindowSnapshot()
+  h.failTabs()
+  await assert.rejects(h.restoreWindowSnapshot(), /after creating 1 window.*Navigation rejected/)
+  assert.equal(h.createdWindows.length, 1)
+})
